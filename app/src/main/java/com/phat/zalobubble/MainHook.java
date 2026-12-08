@@ -24,7 +24,6 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String PKG_SYSTEMUI = "com.android.systemui";
     private static final String CONF_PATH = "/data/local/tmp/zalobubble.conf";
 
-    // Gia tri mac dinh (neu chua tao file conf)
     private static volatile boolean cfgDebug = true;
     private static volatile int cfgShiftUpY = 100;
     private static volatile int cfgBottomMargin = 90;
@@ -90,7 +89,6 @@ public class MainHook implements IXposedHookLoadPackage {
     private void hookSystemUIBubbles(XC_LoadPackage.LoadPackageParam lpparam) {
         ClassLoader cl = lpparam.classLoader;
 
-        // 1. BubblePositioner: Keo dong bo hang icon + khung chat va giu an toan day
         try {
             Class<?> positionerClass = XposedHelpers.findClassIfExists(
                     "com.android.wm.shell.bubbles.BubblePositioner", cl);
@@ -164,7 +162,6 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi BubblePositioner: " + t.getMessage());
         }
 
-        // 2. BadgedImageView: Bo tron icon bong bóng (avatar + nut +)
         try {
             Class<?> badgedIconClass = XposedHelpers.findClassIfExists(
                     "com.android.wm.shell.bubbles.BadgedImageView", cl);
@@ -187,7 +184,6 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi BadgedImageView: " + t.getMessage());
         }
 
-        // 3. BubbleExpandedView: Bo tron khung + thu mong vien xam phia tren
         try {
             Class<?> expandedViewClass = XposedHelpers.findClassIfExists(
                     "com.android.wm.shell.bubbles.BubbleExpandedView", cl);
@@ -255,133 +251,36 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     private void shrinkHeaderCandidates(ViewGroup parent, int depth) {
-        if (depth >
-roid.wm.shell.taskview.TaskView", cl);
-                if (taskViewClass != null) {
-                    XposedBridge.hookAllMethods(taskViewClass, "setCornerRadius", new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (param.args != null && param.args.length > 0 && param.args[0] instanceof Float) {
-                                float oldR = (Float) param.args[0];
-                                // Chi ep khi dang trong khung bubble (gia tri > 0) de tranh anh huong man hinh khac
-                                if (oldR > 0f && oldR < HookConfig.OVERRIDE_CORNER_RADIUS_PX) {
-                                    param.args[0] = HookConfig.OVERRIDE_CORNER_RADIUS_PX;
-                                }
-                            }
-                        }
-                    });
-                    log("Da hook thanh cong TaskView.setCornerRadius");
-                }
-            } catch (Throwable t) {
-                XposedBridge.log(TAG + "Loi hook TaskView: " + t.getMessage());
-            }
-        }
-    }
-
-    private void applyExpandedViewStyling(Object expandedViewObj) {
-        if (!(expandedViewObj instanceof ViewGroup)) return;
-        ViewGroup root = (ViewGroup) expandedViewObj;
-
-        // A. Bo tron khung (ca BubbleExpandedView, mExpandedViewContainer va mTaskView)
-        if (HookConfig.OVERRIDE_CORNER_RADIUS_PX >= 0f) {
-            final float radius = HookConfig.OVERRIDE_CORNER_RADIUS_PX;
-
-            try {
-                XposedHelpers.setFloatField(expandedViewObj, "mCornerRadius", radius);
-            } catch (Throwable ignored) {}
-
-            // Ap dung bo goc truc tiep len mTaskView
-            try {
-                Object taskView = XposedHelpers.getObjectField(expandedViewObj, "mTaskView");
-                if (taskView != null) {
-                    try {
-                        XposedHelpers.callMethod(taskView, "setCornerRadius", radius);
-                    } catch (Throwable ignored) {}
-                    if (taskView instanceof View) {
-                        applyRoundedOutline((View) taskView, radius);
-                    }
-                }
-            } catch (Throwable ignored) {}
-
-            // Ap dung bo goc len mExpandedViewContainer (khung bao quanh TaskView)
-            try {
-                Object container = XposedHelpers.getObjectField(expandedViewObj, "mExpandedViewContainer");
-                if (container instanceof View) {
-                    applyRoundedOutline((View) container, radius);
-                }
-            } catch (Throwable ignored) {}
-
-            applyRoundedOutline(root, radius);
-        }
-
-        // B. Giam do day vien phia tren (thanh mau xam co dau 3 cham ...)
-        if (HookConfig.SHRINK_TOP_BAR) {
-            try {
-                // Giam padding tren cua root
-                if (root.getPaddingTop() > 8) {
-                    root.setPadding(root.getPaddingLeft(), 4, root.getPaddingRight(), root.getPaddingBottom());
-                }
-
-                // An hoac thu nho mPointerView
-                try {
-                    Object pointerObj = XposedHelpers.getObjectField(expandedViewObj, "mPointerView");
-                    if (pointerObj instanceof View) {
-                        View pointer = (View) pointerObj;
-                        ViewGroup.LayoutParams lp = pointer.getLayoutParams();
-                        if (lp != null && lp.height > HookConfig.OVERRIDE_POINTER_HEIGHT_PX && HookConfig.OVERRIDE_POINTER_HEIGHT_PX >= 0) {
-                            lp.height = HookConfig.OVERRIDE_POINTER_HEIGHT_PX;
-                            pointer.setLayoutParams(lp);
-                        }
-                    }
-                } catch (Throwable ignored) {}
-
-                // Quet cac view con de thu mong thanh handle/caption phia tren
-                shrinkHeaderCandidates(root, 0);
-            } catch (Throwable t) {
-                log("Loi shrink top bar: " + t.getMessage());
-            }
-        }
-    }
-
-    private void shrinkHeaderCandidates(ViewGroup parent, int depth) {
         if (depth > 2) return;
-        int count = parent.getChildCount();
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
             View child = parent.getChildAt(i);
             if (child == null) continue;
             String clsName = child.getClass().getSimpleName();
+            if (clsName.contains("TaskView") || clsName.contains("SurfaceView")) continue;
+
             String resName = getResNameSafe(child);
-
-            // Bo qua TaskView / SurfaceView
-            if (clsName.contains("TaskView") || clsName.contains("SurfaceView")) {
-                continue;
-            }
-
+            int actualH = child.getHeight();
             ViewGroup.LayoutParams lp = child.getLayoutParams();
-            int curH = (lp != null && lp.height > 0) ? lp.height : child.getHeight();
 
-            // Nhan dien thanh caption/handle/header phia tren (vi tri dau hoac ten chua handle/caption/header/bar/top)
             boolean nameMatch = resName.contains("handle") || resName.contains("caption")
                     || resName.contains("header") || resName.contains("top")
                     || resName.contains("bar") || resName.contains("drag")
+                    || resName.contains("manage") || resName.contains("dot")
                     || clsName.toLowerCase().contains("caption") || clsName.toLowerCase().contains("handle");
 
-            if ((nameMatch || (depth <= 1 && i == 0 && curH > HookConfig.TOP_BAR_HEIGHT_PX && curH < 240))
-                    && lp != null) {
-                if (lp.height > HookConfig.TOP_BAR_HEIGHT_PX) {
-                    log("Thu mong vien tren: " + clsName + " (" + resName + ") " + lp.height + "px -> " + HookConfig.TOP_BAR_HEIGHT_PX + "px");
-                    lp.height = HookConfig.TOP_BAR_HEIGHT_PX;
+            boolean topPosMatch = (depth <= 1 && i == 0 && actualH > cfgTopBarHeight && actualH < 260);
+
+            if ((nameMatch || topPosMatch) && lp != null && actualH > cfgTopBarHeight) {
+                if (lp.height != cfgTopBarHeight) {
+                    log("Thu mong vien tren: " + clsName + " (" + resName + ") " + actualH + "px -> " + cfgTopBarHeight + "px");
+                    lp.height = cfgTopBarHeight;
                     child.setLayoutParams(lp);
-                    child.setMinimumHeight(HookConfig.TOP_BAR_HEIGHT_PX);
-                    if (child.getPaddingTop() > 4 || child.getPaddingBottom() > 4) {
-                        child.setPadding(child.getPaddingLeft(), 2, child.getPaddingRight(), 2);
-                    }
+                    child.setMinimumHeight(cfgTopBarHeight);
+                    child.setPadding(child.getPaddingLeft(), 2, child.getPaddingRight(), 2);
+                    child.requestLayout();
                 }
             }
-
-            if (child instanceof ViewGroup) {
-                shrinkHeaderCandidates((ViewGroup) child, depth + 1);
-            }
+            if (child instanceof ViewGroup) shrinkHeaderCandidates((ViewGroup) child, depth + 1);
         }
     }
 
@@ -402,9 +301,7 @@ roid.wm.shell.taskview.TaskView", cl);
     private String getResNameSafe(View v) {
         try {
             int id = v.getId();
-            if (id != View.NO_ID && id != 0) {
-                return v.getResources().getResourceEntryName(id).toLowerCase();
-            }
+            if (id != View.NO_ID && id != 0) return v.getResources().getResourceEntryName(id).toLowerCase();
         } catch (Throwable ignored) {}
         return "";
     }
@@ -423,9 +320,15 @@ roid.wm.shell.taskview.TaskView", cl);
         return 110;
     }
 
+    private int parseInt(String s, int def) {
+        try { return Integer.parseInt(s); } catch (Throwable e) { return def; }
+    }
+
+    private float parseFloat(String s, float def) {
+        try { return Float.parseFloat(s); } catch (Throwable e) { return def; }
+    }
+
     private void log(String msg) {
-        if (HookConfig.DEBUG) {
-            XposedBridge.log(TAG + msg);
-        }
+        if (cfgDebug) XposedBridge.log(TAG + msg);
     }
 }
