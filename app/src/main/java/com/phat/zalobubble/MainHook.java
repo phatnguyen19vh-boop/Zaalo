@@ -29,37 +29,31 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 public class MainHook implements IXposedHookLoadPackage {
 
     private static final String TAG = "[ZaloBubbleMod] ";
-    private static final String PKG_SYSTEMUI = "com.android.systemui";
-    private static final String PKG_ZALO = "com.zing.zalo";
-
-    private static volatile int cfgShiftUpY = 125;       // zb_shift_y: keo cum bong bong len (px)
-    private static volatile int cfgBottomMargin = 85;    // zb_bottom_margin: dem day chong cat thanh go chu (px)
-    private static volatile float cfgIconRadius = 48f;   // zb_icon_radius: bo goc 2 o avatar & nut + (px)
-    private static volatile float cfgFrameRadius = 115f; // zb_frame_radius: bo goc khung chat (px)
-    private static volatile int cfgTopBarHeight = 28;    // zb_top_bar: do day thanh xam co dau ... phia tren (px)
-    private static volatile int cfgSidePadding = 16;     // zb_side_padding: le ngang 2 ben khung chat (px)
-
-    private static volatile boolean settingsInitialized = false;
+    private static volatile int cfgShiftUpY = 125;
+    private static volatile int cfgBottomMargin = 85;
+    private static volatile float cfgIconRadius = 48f;
+    private static volatile float cfgFrameRadius = 115f;
+    private static volatile int cfgTopBarHeight = 28;
+    private static volatile int cfgSidePadding = 16;
+    private static volatile boolean settingsInit = false;
     private static volatile int lastExpandedY = 215;
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
-        if (PKG_SYSTEMUI.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v4.1: Nap thanh cong vao SystemUI");
-            hookSystemUIBubbles(lpparam);
-        } else if (PKG_ZALO.equals(lpparam.packageName)) {
-            hookZaloCaption(lpparam);
+        if ("com.android.systemui".equals(lpparam.packageName)) {
+            XposedBridge.log(TAG + "v4.2: Nap thanh cong vao SystemUI");
+            hookSystemUI(lpparam.classLoader);
+        } else if ("com.zing.zalo".equals(lpparam.packageName)) {
+            hookZaloCaption(lpparam.classLoader);
         }
     }
 
-    private void ensureSettingsLoaded(Context rawCtx) {
-        if (rawCtx == null) return;
-        final Context ctx = rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx;
-        if (settingsInitialized) return;
-
+    private void ensureSettings(Context rawCtx) {
+        if (rawCtx == null || settingsInit) return;
+        Context ctx = rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx;
         synchronized (MainHook.class) {
-            if (settingsInitialized) return;
-            settingsInitialized = true;
+            if (settingsInit) return;
+            settingsInit = true;
             try {
                 ContentResolver cr = ctx.getContentResolver();
                 initKey(cr, "zb_shift_y", cfgShiftUpY);
@@ -68,31 +62,24 @@ public class MainHook implements IXposedHookLoadPackage {
                 initKey(cr, "zb_frame_radius", (int) cfgFrameRadius);
                 initKey(cr, "zb_top_bar", cfgTopBarHeight);
                 initKey(cr, "zb_side_padding", cfgSidePadding);
-                readAllKeys(cr);
-
+                readKeys(cr);
                 cr.registerContentObserver(Settings.System.CONTENT_URI, true,
                         new ContentObserver(new Handler(Looper.getMainLooper())) {
                             @Override
-                            public void onChange(boolean selfChange, Uri uri) {
-                                readAllKeys(cr);
-                            }
+                            public void onChange(boolean selfChange, Uri uri) { readKeys(cr); }
                         });
-                XposedBridge.log(TAG + "v4.1: Da ket noi SetEdit (Settings.System)");
+                XposedBridge.log(TAG + "v4.2: Da ket noi SetEdit");
             } catch (Throwable t) {
-                XposedBridge.log(TAG + "Loi khoi tao Settings: " + t.getMessage());
+                XposedBridge.log(TAG + "Loi Settings: " + t.getMessage());
             }
         }
     }
 
-    private void initKey(ContentResolver cr, String key, int defaultVal) {
-        try {
-            if (Settings.System.getString(cr, key) == null) {
-                Settings.System.putInt(cr, key, defaultVal);
-            }
-        } catch (Throwable ignored) {}
+    private void initKey(ContentResolver cr, String k, int def) {
+        try { if (Settings.System.getString(cr, k) == null) Settings.System.putInt(cr, k, def); } catch (Throwable ignored) {}
     }
 
-    private void readAllKeys(ContentResolver cr) {
+    private void readKeys(ContentResolver cr) {
         try {
             cfgShiftUpY = Settings.System.getInt(cr, "zb_shift_y", cfgShiftUpY);
             cfgBottomMargin = Settings.System.getInt(cr, "zb_bottom_margin", cfgBottomMargin);
@@ -103,293 +90,284 @@ public class MainHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {}
     }
 
-    private void hookSystemUIBubbles(XC_LoadPackage.LoadPackageParam lpparam) {
-        ClassLoader cl = lpparam.classLoader;
-
-        // 1. BubblePositioner: Keo khung chat len va giu dem day
+    private void hookSystemUI(ClassLoader cl) {
         try {
-            Class<?> positionerClass = XposedHelpers.findClassIfExists(
-                    "com.android.wm.shell.bubbles.BubblePositioner", cl);
-            if (positionerClass != null) {
-                XposedBridge.hookAllMethods(positionerClass, "getExpandedBubbleXY", new XC_MethodHook() {
+            Class<?> posCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubblePositioner", cl);
+            if (posCls != null) {
+                XposedBridge.hookAllMethods(posCls, "getExpandedBubbleXY", new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (cfgShiftUpY <= 0) return;
-                        Object res = param.getResult();
-                        if (res instanceof PointF) {
-                            PointF pt = (PointF) res;
-                            pt.y = Math.max(getStatusBarHeightPx() + 8f, pt.y - cfgShiftUpY);
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (cfgShiftUpY > 0 && p.getResult() instanceof PointF) {
+                            PointF pt = (PointF) p.getResult();
+                            pt.y = Math.max(getStatusBarH() + 8f, pt.y - cfgShiftUpY);
                         }
                     }
                 });
-
-                XposedBridge.hookAllMethods(positionerClass, "getExpandedViewY", new XC_MethodHook() {
+                XposedBridge.hookAllMethods(posCls, "getExpandedViewY", new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        int minSafeY = getStatusBarHeightPx() + 130;
-                        Object res = param.getResult();
-                        if (res instanceof Float) {
-                            float target = cfgShiftUpY > 0 ? Math.max(minSafeY, (Float) res - cfgShiftUpY) : (Float) res;
-                            lastExpandedY = (int) target;
-                            param.setResult(target);
-                        } else if (res instanceof Integer) {
-                            int target = cfgShiftUpY > 0 ? Math.max(minSafeY, (Integer) res - cfgShiftUpY) : (Integer) res;
-                            lastExpandedY = target;
-                            param.setResult(target);
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        int minY = getStatusBarH() + 130;
+                        Object r = p.getResult();
+                        if (r instanceof Float) {
+                            float t = cfgShiftUpY > 0 ? Math.max(minY, (Float) r - cfgShiftUpY) : (Float) r;
+                            lastExpandedY = (int) t;
+                            p.setResult(t);
+                        } else if (r instanceof Integer) {
+                            int t = cfgShiftUpY > 0 ? Math.max(minY, (Integer) r - cfgShiftUpY) : (Integer) r;
+                            lastExpandedY = t;
+                            p.setResult(t);
                         }
                     }
                 });
-
-                XC_MethodHook heightClampHook = new XC_MethodHook() {
+                XC_MethodHook hHook = new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        int safeMax = getScreenHeightPx() - lastExpandedY - cfgBottomMargin;
-                        if (safeMax < 800) safeMax = 800;
-                        Object res = param.getResult();
-                        if (res instanceof Float) param.setResult((float) safeMax);
-                        else if (res instanceof Integer) param.setResult(safeMax);
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        int maxH = Math.max(800, getScreenH() - lastExpandedY - cfgBottomMargin);
+                        if (p.getResult() instanceof Float) p.setResult((float) maxH);
+                        else if (p.getResult() instanceof Integer) p.setResult(maxH);
                     }
                 };
-                XposedBridge.hookAllMethods(positionerClass, "getExpandedViewHeight", heightClampHook);
-                XposedBridge.hookAllMethods(positionerClass, "getMaxExpandedViewHeight", heightClampHook);
-
-                XposedBridge.hookAllMethods(positionerClass, "getExpandedViewContainerPadding", new XC_MethodHook() {
+                XposedBridge.hookAllMethods(posCls, "getExpandedViewHeight", hHook);
+                XposedBridge.hookAllMethods(posCls, "getMaxExpandedViewHeight", hHook);
+                XposedBridge.hookAllMethods(posCls, "getExpandedViewContainerPadding", new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (cfgSidePadding < 0) return;
-                        Object res = param.getResult();
-                        if (res instanceof int[]) {
-                            int[] pad = (int[]) res;
-                            if (pad.length >= 4) {
-                                pad[0] = cfgSidePadding;
-                                pad[2] = cfgSidePadding;
-                                param.setResult(pad);
-                            }
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (cfgSidePadding >= 0 && p.getResult() instanceof int[]) {
+                            int[] pad = (int[]) p.getResult();
+                            if (pad.length >= 4) { pad[0] = cfgSidePadding; pad[2] = cfgSidePadding; p.setResult(pad); }
                         }
                     }
                 });
             }
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Loi BubblePositioner: " + t.getMessage());
-        }
+        } catch (Throwable t) { XposedBridge.log(TAG + "Loi Positioner: " + t.getMessage()); }
 
-        // 2. BubbleStackView: Keo hang icon phia tren (mBubbleContainer) len + bo tron nut +
         try {
-            Class<?> stackViewClass = XposedHelpers.findClassIfExists(
-                    "com.android.wm.shell.bubbles.BubbleStackView", cl);
-            if (stackViewClass != null) {
-                XC_MethodHook stackHook = new XC_MethodHook() {
+            Class<?> stackCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubbleStackView", cl);
+            if (stackCls != null) {
+                XC_MethodHook sHook = new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (param.thisObject instanceof ViewGroup) {
-                            ViewGroup stack = (ViewGroup) param.thisObject;
-                            ensureSettingsLoaded(stack.getContext());
-                            styleBubbleStackIcons(param.thisObject);
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.thisObject instanceof ViewGroup) {
+                            ensureSettings(((ViewGroup) p.thisObject).getContext());
+                            styleStack(p.thisObject);
                         }
                     }
                 };
-                XposedBridge.hookAllMethods(stackViewClass, "showExpandedView", stackHook);
-                XposedBridge.hookAllMethods(stackViewClass, "updateExpandedBubble", stackHook);
-                XposedBridge.hookAllMethods(stackViewClass, "setExpanded", stackHook);
-                XposedBridge.hookAllMethods(stackViewClass, "onLayout", stackHook);
+                XposedBridge.hookAllMethods(stackCls, "showExpandedView", sHook);
+                XposedBridge.hookAllMethods(stackCls, "updateExpandedBubble", sHook);
+                XposedBridge.hookAllMethods(stackCls, "setExpanded", sHook);
+                XposedBridge.hookAllMethods(stackCls, "onLayout", sHook);
             }
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Loi BubbleStackView: " + t.getMessage());
-        }
+        } catch (Throwable t) { XposedBridge.log(TAG + "Loi StackView: " + t.getMessage()); }
 
-        // 3. BadgedImageView: Bo tron ca lop vo lan mBubbleIcon ben trong
         try {
-            Class<?> badgedIconClass = XposedHelpers.findClassIfExists(
-                    "com.android.wm.shell.bubbles.BadgedImageView", cl);
-            if (badgedIconClass != null) {
-                XC_MethodHook iconHook = new XC_MethodHook() {
+            Class<?> iconCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BadgedImageView", cl);
+            if (iconCls != null) {
+                XC_MethodHook iHook = new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (param.thisObject instanceof View) {
-                            View v = (View) param.thisObject;
-                            ensureSettingsLoaded(v.getContext());
-                            roundIconView(v);
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.thisObject instanceof View) {
+                            View v = (View) p.thisObject;
+                            ensureSettings(v.getContext());
+                            roundIcon(v);
                         }
                     }
                 };
-                XposedBridge.hookAllMethods(badgedIconClass, "onFinishInflate", iconHook);
-                XposedBridge.hookAllMethods(badgedIconClass, "onSizeChanged", iconHook);
-                XposedBridge.hookAllMethods(badgedIconClass, "setRenderedBubble", iconHook);
-
-                XC_MethodHook canvasClipHook = new XC_MethodHook() {
+                XposedBridge.hookAllMethods(iconCls, "onFinishInflate", iHook);
+                XposedBridge.hookAllMethods(iconCls, "onSizeChanged", iHook);
+                XposedBridge.hookAllMethods(iconCls, "setRenderedBubble", iHook);
+                XC_MethodHook clipHook = new XC_MethodHook() {
                     @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if (cfgIconRadius > 0f && param.thisObject instanceof View
-                                && param.args != null && param.args.length > 0 && param.args[0] instanceof Canvas) {
-                            View v = (View) param.thisObject;
-                            int w = v.getWidth();
-                            int h = v.getHeight();
-                            if (w > 0 && h > 0) {
-                                Canvas c = (Canvas) param.args[0];
-                                int sc = c.save();
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (cfgIconRadius > 0f && p.thisObject instanceof View && p.args != null && p.args.length > 0 && p.args[0] instanceof Canvas) {
+                            View v = (View) p.thisObject;
+                            if (v.getWidth() > 0 && v.getHeight() > 0) {
+                                Canvas c = (Canvas) p.args[0];
+                                p.setObjectExtra("sc", c.save());
                                 Path path = new Path();
-                                float r = Math.min(cfgIconRadius, Math.min(w, h) / 2f);
-                                path.addRoundRect(new RectF(0f, 0f, w, h), r, r, Path.Direction.CW);
+                                float r = Math.min(cfgIconRadius, Math.min(v.getWidth(), v.getHeight()) / 2f);
+                                path.addRoundRect(new RectF(0f, 0f, v.getWidth(), v.getHeight()), r, r, Path.Direction.CW);
                                 c.clipPath(path);
-                                param.setObjectExtra("sc", sc);
                             }
                         }
                     }
-
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        Object sc = param.getObjectExtra("sc");
-                        if (sc instanceof Integer && param.args != null && param.args.length > 0 && param.args[0] instanceof Canvas) {
-                            ((Canvas) param.args[0]).restoreToCount((Integer) sc);
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        Object sc = p.getObjectExtra("sc");
+                        if (sc instanceof Integer && p.args != null && p.args.length > 0 && p.args[0] instanceof Canvas) {
+                            ((Canvas) p.args[0]).restoreToCount((Integer) sc);
                         }
                     }
                 };
-                XposedBridge.hookAllMethods(badgedIconClass, "draw", canvasClipHook);
-                XposedBridge.hookAllMethods(badgedIconClass, "dispatchDraw", canvasClipHook);
+                XposedBridge.hookAllMethods(iconCls, "draw", clipHook);
+                XposedBridge.hookAllMethods(iconCls, "dispatchDraw", clipHook);
             }
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Loi BadgedImageView: " + t.getMessage());
-        }
+        } catch (Throwable t) { XposedBridge.log(TAG + "Loi BadgedIcon: " + t.getMessage()); }
 
-        // 4. Ep bo tron lop phan cung SurfaceControl.Transaction + BubbleExpandedView
         try {
-            Class<?> scTxClass = XposedHelpers.findClassIfExists(
-                    "android.view.SurfaceControl$Transaction", cl);
-            if (scTxClass != null) {
-                XposedBridge.hookAllMethods(scTxClass, "setCornerRadius", new XC_MethodHook() {
+            Class<?> scTx = XposedHelpers.findClassIfExists("android.view.SurfaceControl$Transaction", cl);
+            if (scTx != null) {
+                XposedBridge.hookAllMethods(scTx, "setCornerRadius", new XC_MethodHook() {
                     @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if (cfgFrameRadius > 0f && param.args != null && param.args.length >= 2 && param.args[1] instanceof Float) {
-                            float oldR = (Float) param.args[1];
-                            if (oldR > 0f && oldR < cfgFrameRadius) {
-                                param.args[1] = cfgFrameRadius;
-                            }
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (cfgFrameRadius > 0f && p.args != null && p.args.length >= 2 && p.args[1] instanceof Float) {
+                            float oldR = (Float) p.args[1];
+                            if (oldR > 0f && oldR < cfgFrameRadius) p.args[1] = cfgFrameRadius;
                         }
                     }
                 });
             }
-
-            Class<?> expandedViewClass = XposedHelpers.findClassIfExists(
-                    "com.android.wm.shell.bubbles.BubbleExpandedView", cl);
-            if (expandedViewClass != null) {
-                XC_MethodHook frameStyleHook = new XC_MethodHook() {
+            Class<?> expCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubbleExpandedView", cl);
+            if (expCls != null) {
+                XC_MethodHook fHook = new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (param.thisObject instanceof ViewGroup) {
-                            ViewGroup root = (ViewGroup) param.thisObject;
-                            ensureSettingsLoaded(root.getContext());
-                            applyFrameRadius(param.thisObject, root);
-                            root.post(() -> applyFrameRadius(param.thisObject, root));
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.thisObject instanceof ViewGroup) {
+                            ViewGroup root = (ViewGroup) p.thisObject;
+                            ensureSettings(root.getContext());
+                            applyFrameRadius(p.thisObject, root);
+                            root.post(() -> applyFrameRadius(p.thisObject, root));
                         }
                     }
                 };
-                XposedBridge.hookAllMethods(expandedViewClass, "onFinishInflate", frameStyleHook);
-                XposedBridge.hookAllMethods(expandedViewClass, "applyThemeAttrs", frameStyleHook);
-                XposedBridge.hookAllMethods(expandedViewClass, "updateHeight", frameStyleHook);
-                XposedBridge.hookAllMethods(expandedViewClass, "update", frameStyleHook);
+                XposedBridge.hookAllMethods(expCls, "onFinishInflate", fHook);
+                XposedBridge.hookAllMethods(expCls, "applyThemeAttrs", fHook);
+                XposedBridge.hookAllMethods(expCls, "updateHeight", fHook);
+                XposedBridge.hookAllMethods(expCls, "update", fHook);
             }
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Loi SurfaceControl/BubbleExpandedView: " + t.getMessage());
-        }
+        } catch (Throwable t) { XposedBridge.log(TAG + "Loi Frame: " + t.getMessage()); }
 
-        // 5. Thu mong thanh caption xam co dau ... (ca WRAP_CONTENT = -2)
         try {
             XposedBridge.hookAllMethods(SurfaceControlViewHost.class, "setView", new XC_MethodHook() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    if (param.args != null && param.args.length >= 2
-                            && param.args[0] instanceof View && param.args[1] instanceof WindowManager.LayoutParams) {
-                        View capView = (View) param.args[0];
-                        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) param.args[1];
-                        ensureSettingsLoaded(capView.getContext());
-                        shrinkCaptionWindow(capView, lp);
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (p.args != null && p.args.length >= 2 && p.args[0] instanceof View && p.args[1] instanceof WindowManager.LayoutParams) {
+                        View v = (View) p.args[0];
+                        ensureSettings(v.getContext());
+                        shrinkCaption(v, (WindowManager.LayoutParams) p.args[1]);
                     }
                 }
             });
-
             XposedBridge.hookAllMethods(SurfaceControlViewHost.class, "relayout", new XC_MethodHook() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    if (param.args != null && param.args.length >= 1 && param.args[0] instanceof WindowManager.LayoutParams) {
-                        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) param.args[0];
-                        if (cfgTopBarHeight >= 0 && lp.width > 400 && (lp.height == WindowManager.LayoutParams.WRAP_CONTENT || (lp.height > cfgTopBarHeight && lp.height <= 200))) {
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (p.args != null && p.args.length >= 1 && p.args[0] instanceof WindowManager.LayoutParams) {
+                        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) p.args[0];
+                        if (cfgTopBarHeight >= 0 && lp.width > 400 && (lp.height == -2 || (lp.height > cfgTopBarHeight && lp.height <= 200))) {
                             lp.height = cfgTopBarHeight;
                         }
                     }
                 }
             });
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Loi SurfaceControlViewHost: " + t.getMessage());
-        }
+        } catch (Throwable t) { XposedBridge.log(TAG + "Loi CaptionHost: " + t.getMessage()); }
     }
 
-    private void styleBubbleStackIcons(Object stackObj) {
+    private void styleStack(Object stackObj) {
         try {
-            boolean isExpanded = false;
-            try { isExpanded = XposedHelpers.getBooleanField(stackObj, "mIsExpanded"); } catch (Throwable ignored) {}
-
-            Object containerObj = XposedHelpers.getObjectField(stackObj, "mBubbleContainer");
-            if (containerObj instanceof ViewGroup) {
-                ViewGroup container = (ViewGroup) containerObj;
-                // Dich hang icon len tren khi dang mo rong
-                if (cfgShiftUpY > 0 && isExpanded) {
-                    container.setTranslationY(-cfgShiftUpY);
-                } else if (!isExpanded) {
-                    container.setTranslationY(0f);
-                }
-                // Bo tron tat ca icon ben trong (ca avatar Zalo lan nut +)
-                for (int i = 0; i < container.getChildCount(); i++) {
-                    roundIconView(container.getChildAt(i));
-                }
+            boolean exp = false;
+            try { exp = XposedHelpers.getBooleanField(stackObj, "mIsExpanded"); } catch (Throwable ignored) {}
+            Object cont = XposedHelpers.getObjectField(stackObj, "mBubbleContainer");
+            if (cont instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) cont;
+                vg.setTranslationY((cfgShiftUpY > 0 && exp) ? -cfgShiftUpY : 0f);
+                for (int i = 0; i < vg.getChildCount(); i++) roundIcon(vg.getChildAt(i));
             }
         } catch (Throwable ignored) {}
     }
 
-    private void roundIconView(View v) {
+    private void roundIcon(View v) {
         if (v == null || cfgIconRadius <= 0f) return;
-        applyRoundedOutline(v, cfgIconRadius);
+        setRoundOutline(v, cfgIconRadius);
         try {
-            Object innerIcon = XposedHelpers.getObjectField(v, "mBubbleIcon");
-            if (innerIcon instanceof View) {
-                applyRoundedOutline((View) innerIcon, cfgIconRadius);
-            }
+            Object inner = XposedHelpers.getObjectField(v, "mBubbleIcon");
+            if (inner instanceof View) setRoundOutline((View) inner, cfgIconRadius);
         } catch (Throwable ignored) {}
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                applyRoundedOutline(vg.getChildAt(i), cfgIconRadius);
-            }
+            for (int i = 0; i < vg.getChildCount(); i++) setRoundOutline(vg.getChildAt(i), cfgIconRadius);
         }
     }
 
-    private void shrinkCaptionWindow(View capView, WindowManager.LayoutParams lp) {
+    private void shrinkCaption(View v, WindowManager.LayoutParams lp) {
         if (cfgTopBarHeight < 0) return;
-        XposedBridge.log(TAG + "CaptionHost: view=" + capView.getClass().getSimpleName() + " w=" + lp.width + " h=" + lp.height);
-        if (lp.width > 400 && (lp.height == WindowManager.LayoutParams.WRAP_CONTENT || (lp.height > cfgTopBarHeight && lp.height <= 200))) {
+        XposedBridge.log(TAG + "CaptionHost: view=" + v.getClass().getSimpleName() + " w=" + lp.width + " h=" + lp.height);
+        if (lp.width > 400 && (lp.height == -2 || (lp.height > cfgTopBarHeight && lp.height <= 200))) {
             lp.height = cfgTopBarHeight;
-            capView.setMinimumHeight(cfgTopBarHeight);
-            capView.setPadding(capView.getPaddingLeft(), 0, capView.getPaddingRight(), 0);
-            if (capView instanceof ViewGroup) {
-                ViewGroup vg = (ViewGroup) capView;
+            v.setMinimumHeight(cfgTopBarHeight);
+            v.setPadding(v.getPaddingLeft(), 0, v.getPaddingRight(), 0);
+            if (v instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) v;
                 for (int i = 0; i < vg.getChildCount(); i++) {
                     View c = vg.getChildAt(i);
                     c.setMinimumHeight(cfgTopBarHeight);
                     c.setPadding(c.getPaddingLeft(), 0, c.getPaddingRight(), 0);
                     ViewGroup.LayoutParams clp = c.getLayoutParams();
-                    if (clp != null && clp.height > cfgTopBarHeight) {
-                        clp.height = cfgTopBarHeight;
-                        c.setLayoutParams(clp);
-                    }
+                    if (clp != null && clp.height > cfgTopBarHeight) { clp.height = cfgTopBarHeight; c.setLayoutParams(clp); }
                 }
             }
         }
     }
 
-    private void applyFrameRadius(Object expandedViewObj, ViewGroup root) {
+    private void applyFrameRadius(Object expObj, ViewGroup root) {
         if (cfgFrameRadius <= 0f) return;
         float r = cfgFrameRadius;
-        try { XposedHelpers.setFloatField(expandedViewObj, "mCornerRadius", r); } catch (Throwable ignored) {}
+        try { XposedHelpers.setFloatField(expObj, "mCornerRadius", r); } catch (Throwable ignored) {}
         try {
-            Object taskView = XposedHelpers.getObjectField(expandedViewObj, "mTaskView");
-            if (taskView != null) {
-                try { XposedHelpers.callMethod(taskView, "setCornerRadi
+            Object tv = XposedHelpers.getObjectField(expObj, "mTaskView");
+            if (tv != null) {
+                try { XposedHelpers.callMethod(tv, "setCornerRadius", r); } catch (Throwable ignored) {}
+                if (tv instanceof View) setRoundOutline((View) tv, r);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Object cont = XposedHelpers.getObjectField(expObj, "mExpandedViewContainer");
+            if (cont instanceof View) setRoundOutline((View) cont, r);
+        } catch (Throwable ignored) {}
+        setRoundOutline(root, r);
+    }
+
+    private void hookZaloCaption(ClassLoader cl) {
+        try {
+            Class<?> capCls = XposedHelpers.findClassIfExists("com.android.internal.policy.DecorCaptionView", cl);
+            if (capCls != null) {
+                XposedBridge.hookAllMethods(capCls, "onMeasure", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.thisObject instanceof View) {
+                            View v = (View) p.thisObject;
+                            ensureSettings(v.getContext());
+                            if (cfgTopBarHeight >= 0 && v.getMeasuredHeight() > cfgTopBarHeight) {
+                                XposedHelpers.callMethod(v, "setMeasuredDimension", v.getMeasuredWidth(), cfgTopBarHeight);
+                            }
+                        }
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void setRoundOutline(View view, float radius) {
+        try {
+            view.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, Outline out) {
+                    if (v.getWidth() > 0 && v.getHeight() > 0) out.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+                }
+            });
+            view.setClipToOutline(true);
+        } catch (Throwable ignored) {}
+    }
+
+    private int getScreenH() {
+        DisplayMetrics dm = Resources.getSystem().getDisplayMetrics();
+        return Math.max(dm.widthPixels, dm.heightPixels);
+    }
+
+    private int getStatusBarH() {
+        try {
+            int id = Resources.getSystem().getIdentifier("status_bar_height", "dimen", "android");
+            if (id > 0) return Resources.getSystem().getDimensionPixelSize(id);
+        } catch (Throwable ignored) {}
+        return 110;
+    }
+}
