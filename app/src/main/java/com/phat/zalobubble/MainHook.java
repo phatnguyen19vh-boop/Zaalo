@@ -40,6 +40,7 @@ import android.view.ViewParent;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -67,7 +68,7 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String PKG_ZALO = "com.zing.zalo";
     private static final String ACTION_UPDATE_CONFIG = "com.phat.zalobubble.UPDATE_CONFIG";
 
-    // Gia tri mac dinh cho nut "Mac dinh"
+    // === GIA TRI MAC DINH MAN HINH DOC ===
     private static final int DEF_TOP_MARGIN = -40;
     private static final int DEF_GAP = -35;
     private static final int DEF_TOP_BAR = 44;
@@ -76,7 +77,17 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final int DEF_FRAME_RADIUS = 115;
     private static final int DEF_SIDE_PADDING = 16;
 
-    // Thong so doc tu Settings.System (chinh truc tiep bang nhan giu thanh tieu de hoac zb_config.sh)
+    // === GIA TRI MAC DINH MAN HINH NGANG ===
+    private static final int DEF_L_ICON_X = 18;
+    private static final int DEF_L_ICON_GAP = 220;
+    private static final int DEF_L_OTHER_PAD = 36;
+    private static final int DEF_L_TOP_MARGIN = 36;
+    private static final int DEF_L_BOTTOM_MARGIN = 36;
+    private static final int DEF_L_TOP_BAR = 44;
+    private static final int DEF_L_ICON_RADIUS = 60;
+    private static final int DEF_L_FRAME_RADIUS = 115;
+
+    // Thong so Man Doc (doc tu Settings.System: zb_*)
     private static volatile int cfgTopMargin = DEF_TOP_MARGIN;
     private static volatile int cfgGap = DEF_GAP;
     private static volatile int cfgBottomMargin = DEF_BOTTOM_MARGIN;
@@ -84,6 +95,16 @@ public class MainHook implements IXposedHookLoadPackage {
     private static volatile float cfgFrameRadius = DEF_FRAME_RADIUS;
     private static volatile int cfgTopBarHeight = DEF_TOP_BAR;
     private static volatile int cfgSidePadding = DEF_SIDE_PADDING;
+
+    // Thong so Man Ngang (doc tu Settings.System: zb_l_*)
+    private static volatile int cfgLandIconX = DEF_L_ICON_X;
+    private static volatile int cfgLandIconGap = DEF_L_ICON_GAP;
+    private static volatile int cfgLandOtherPad = DEF_L_OTHER_PAD;
+    private static volatile int cfgLandTopMargin = DEF_L_TOP_MARGIN;
+    private static volatile int cfgLandBottomMargin = DEF_L_BOTTOM_MARGIN;
+    private static volatile int cfgLandTopBarHeight = DEF_L_TOP_BAR;
+    private static volatile float cfgLandIconRadius = DEF_L_ICON_RADIUS;
+    private static volatile float cfgLandFrameRadius = DEF_L_FRAME_RADIUS;
 
     private static volatile boolean sysSettingsInit = false;
     private static volatile boolean zaloSettingsInit = false;
@@ -131,10 +152,10 @@ public class MainHook implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (PKG_SYSTEMUI.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v5.4: Nap thanh cong vao SystemUI (chi ap dung cho Bubble)");
+            XposedBridge.log(TAG + "v5.6: Nap thanh cong vao SystemUI (tach rieng cau hinh Doc & Ngang)");
             hookSystemUI(lpparam.classLoader);
         } else if (PKG_ZALO.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v5.4: Nap thanh cong vao Zalo (ho tro bang chinh nhan giu)");
+            XposedBridge.log(TAG + "v5.6: Nap thanh cong vao Zalo (bang chinh 2 che do Doc & Ngang)");
             hookZaloBubble(lpparam.classLoader);
         }
     }
@@ -149,6 +170,7 @@ public class MainHook implements IXposedHookLoadPackage {
             sysSettingsInit = true;
             try {
                 final ContentResolver cr = ctx.getContentResolver();
+                // Man doc
                 initKey(cr, "zb_top_margin", cfgTopMargin);
                 initKey(cr, "zb_gap", cfgGap);
                 initKey(cr, "zb_bottom_margin", cfgBottomMargin);
@@ -156,6 +178,16 @@ public class MainHook implements IXposedHookLoadPackage {
                 initKey(cr, "zb_frame_radius", (int) cfgFrameRadius);
                 initKey(cr, "zb_top_bar", cfgTopBarHeight);
                 initKey(cr, "zb_side_padding", cfgSidePadding);
+                // Man ngang
+                initKey(cr, "zb_l_icon_x", cfgLandIconX);
+                initKey(cr, "zb_l_icon_gap", cfgLandIconGap);
+                initKey(cr, "zb_l_other_pad", cfgLandOtherPad);
+                initKey(cr, "zb_l_top_margin", cfgLandTopMargin);
+                initKey(cr, "zb_l_bottom_margin", cfgLandBottomMargin);
+                initKey(cr, "zb_l_top_bar", cfgLandTopBarHeight);
+                initKey(cr, "zb_l_icon_radius", (int) cfgLandIconRadius);
+                initKey(cr, "zb_l_frame_radius", (int) cfgLandFrameRadius);
+
                 readAllKeys(cr, true);
 
                 cr.registerContentObserver(Settings.System.CONTENT_URI, true,
@@ -183,6 +215,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 public void onReceive(Context context, Intent intent) {
                     if (intent == null || !ACTION_UPDATE_CONFIG.equals(intent.getAction())) return;
                     try {
+                        // Man doc
                         int nTop = clampInt(intent.getIntExtra("zb_top_margin", cfgTopMargin), -180, 150);
                         int nGap = clampInt(intent.getIntExtra("zb_gap", cfgGap), -120, 150);
                         int nBar = clampInt(intent.getIntExtra("zb_top_bar", cfgTopBarHeight), 0, 150);
@@ -190,6 +223,16 @@ public class MainHook implements IXposedHookLoadPackage {
                         int nIcon = clampInt(intent.getIntExtra("zb_icon_radius", (int) cfgIconRadius), 0, 120);
                         int nFrame = clampInt(intent.getIntExtra("zb_frame_radius", (int) cfgFrameRadius), 0, 200);
                         int nPad = clampInt(intent.getIntExtra("zb_side_padding", cfgSidePadding), 0, 100);
+
+                        // Man ngang
+                        int lIconX = clampInt(intent.getIntExtra("zb_l_icon_x", cfgLandIconX), 0, 200);
+                        int lIconGap = clampInt(intent.getIntExtra("zb_l_icon_gap", cfgLandIconGap), 120, 480);
+                        int lOtherPad = clampInt(intent.getIntExtra("zb_l_other_pad", cfgLandOtherPad), 0, 240);
+                        int lTop = clampInt(intent.getIntExtra("zb_l_top_margin", cfgLandTopMargin), 0, 200);
+                        int lBot = clampInt(intent.getIntExtra("zb_l_bottom_margin", cfgLandBottomMargin), 0, 200);
+                        int lBar = clampInt(intent.getIntExtra("zb_l_top_bar", cfgLandTopBarHeight), 0, 150);
+                        int lIconR = clampInt(intent.getIntExtra("zb_l_icon_radius", (int) cfgLandIconRadius), 0, 120);
+                        int lFrameR = clampInt(intent.getIntExtra("zb_l_frame_radius", (int) cfgLandFrameRadius), 0, 200);
 
                         cfgTopMargin = nTop;
                         cfgGap = nGap;
@@ -199,6 +242,15 @@ public class MainHook implements IXposedHookLoadPackage {
                         cfgFrameRadius = nFrame;
                         cfgSidePadding = nPad;
 
+                        cfgLandIconX = lIconX;
+                        cfgLandIconGap = lIconGap;
+                        cfgLandOtherPad = lOtherPad;
+                        cfgLandTopMargin = lTop;
+                        cfgLandBottomMargin = lBot;
+                        cfgLandTopBarHeight = lBar;
+                        cfgLandIconRadius = lIconR;
+                        cfgLandFrameRadius = lFrameR;
+
                         putKeySafe(cr, "zb_top_margin", nTop);
                         putKeySafe(cr, "zb_gap", nGap);
                         putKeySafe(cr, "zb_top_bar", nBar);
@@ -207,22 +259,32 @@ public class MainHook implements IXposedHookLoadPackage {
                         putKeySafe(cr, "zb_frame_radius", nFrame);
                         putKeySafe(cr, "zb_side_padding", nPad);
 
-                        XposedBridge.log(TAG + "v5.4 SystemUI da luu tu bang chinh: top=" + nTop
-                                + ", gap=" + nGap + ", topBar=" + nBar + ", bot=" + nBot
-                                + ", iconR=" + nIcon + ", frameR=" + nFrame + ", pad=" + nPad);
+                        putKeySafe(cr, "zb_l_icon_x", lIconX);
+                        putKeySafe(cr, "zb_l_icon_gap", lIconGap);
+                        putKeySafe(cr, "zb_l_other_pad", lOtherPad);
+                        putKeySafe(cr, "zb_l_top_margin", lTop);
+                        putKeySafe(cr, "zb_l_bottom_margin", lBot);
+                        putKeySafe(cr, "zb_l_top_bar", lBar);
+                        putKeySafe(cr, "zb_l_icon_radius", lIconR);
+                        putKeySafe(cr, "zb_l_frame_radius", lFrameR);
+
+                        XposedBridge.log(TAG + "v5.6 SystemUI da luu: [Doc] top=" + nTop + ",gap=" + nGap
+                                + ",bar=" + nBar + ",bot=" + nBot + ",ir=" + nIcon + ",fr=" + nFrame + ",pad=" + nPad
+                                + " | [Ngang] ix=" + lIconX + ",ig=" + lIconGap + ",op=" + lOtherPad
+                                + ",top=" + lTop + ",bot=" + lBot + ",bar=" + lBar + ",ir=" + lIconR + ",fr=" + lFrameR);
                         refreshLiveSystemUIViews();
                     } catch (Throwable t) {
                         XposedBridge.log(TAG + "Loi nhan broadcast cau hinh: " + t.getMessage());
                     }
                 }
             };
-            // Dung co 2 (Context.RECEIVER_EXPORTED) de tuong thich Android 13-17 ma khong phu thuoc compileSdk
+            // Co 2 (Context.RECEIVER_EXPORTED) tuong thich Android 13-17
             if (Build.VERSION.SDK_INT >= 33) {
                 ctx.registerReceiver(receiver, filter, 2);
             } else {
                 ctx.registerReceiver(receiver, filter);
             }
-            XposedBridge.log(TAG + "v5.4: Da mo kenh nhan cau hinh truc tiep trong SystemUI");
+            XposedBridge.log(TAG + "v5.6: Da mo kenh nhan cau hinh truc tiep trong SystemUI");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Loi dang ky BroadcastReceiver SystemUI: " + t.getMessage());
         }
@@ -252,10 +314,22 @@ public class MainHook implements IXposedHookLoadPackage {
             int nBar = Settings.System.getInt(cr, "zb_top_bar", cfgTopBarHeight);
             int nPad = Settings.System.getInt(cr, "zb_side_padding", cfgSidePadding);
 
+            int lIconX = Settings.System.getInt(cr, "zb_l_icon_x", cfgLandIconX);
+            int lIconGap = Settings.System.getInt(cr, "zb_l_icon_gap", cfgLandIconGap);
+            int lOtherPad = Settings.System.getInt(cr, "zb_l_other_pad", cfgLandOtherPad);
+            int lTop = Settings.System.getInt(cr, "zb_l_top_margin", cfgLandTopMargin);
+            int lBot = Settings.System.getInt(cr, "zb_l_bottom_margin", cfgLandBottomMargin);
+            int lBar = Settings.System.getInt(cr, "zb_l_top_bar", cfgLandTopBarHeight);
+            float lIconR = Settings.System.getInt(cr, "zb_l_icon_radius", (int) cfgLandIconRadius);
+            float lFrameR = Settings.System.getInt(cr, "zb_l_frame_radius", (int) cfgLandFrameRadius);
+
             boolean changed = forceLog
                     || nTop != cfgTopMargin || nGap != cfgGap || nBot != cfgBottomMargin
                     || nIcon != cfgIconRadius || nFrame != cfgFrameRadius
-                    || nBar != cfgTopBarHeight || nPad != cfgSidePadding;
+                    || nBar != cfgTopBarHeight || nPad != cfgSidePadding
+                    || lIconX != cfgLandIconX || lIconGap != cfgLandIconGap || lOtherPad != cfgLandOtherPad
+                    || lTop != cfgLandTopMargin || lBot != cfgLandBottomMargin || lBar != cfgLandTopBarHeight
+                    || lIconR != cfgLandIconRadius || lFrameR != cfgLandFrameRadius;
 
             cfgTopMargin = nTop;
             cfgGap = nGap;
@@ -265,11 +339,22 @@ public class MainHook implements IXposedHookLoadPackage {
             cfgTopBarHeight = nBar;
             cfgSidePadding = nPad;
 
+            cfgLandIconX = lIconX;
+            cfgLandIconGap = lIconGap;
+            cfgLandOtherPad = lOtherPad;
+            cfgLandTopMargin = lTop;
+            cfgLandBottomMargin = lBot;
+            cfgLandTopBarHeight = lBar;
+            cfgLandIconRadius = lIconR;
+            cfgLandFrameRadius = lFrameR;
+
             if (changed) {
-                XposedBridge.log(TAG + "v5.4 Config: top=" + cfgTopMargin + ", gap=" + cfgGap
-                        + ", topBar=" + cfgTopBarHeight + ", bot=" + cfgBottomMargin
-                        + ", iconR=" + (int) cfgIconRadius + ", frameR=" + (int) cfgFrameRadius
-                        + ", pad=" + cfgSidePadding);
+                XposedBridge.log(TAG + "v5.6 Config: [Doc] top=" + cfgTopMargin + ",gap=" + cfgGap
+                        + ",bar=" + cfgTopBarHeight + ",bot=" + cfgBottomMargin + ",ir=" + (int) cfgIconRadius
+                        + ",fr=" + (int) cfgFrameRadius + ",pad=" + cfgSidePadding
+                        + " | [Ngang] ix=" + cfgLandIconX + ",ig=" + cfgLandIconGap + ",op=" + cfgLandOtherPad
+                        + ",top=" + cfgLandTopMargin + ",bot=" + cfgLandBottomMargin + ",bar=" + cfgLandTopBarHeight
+                        + ",ir=" + (int) cfgLandIconRadius + ",fr=" + (int) cfgLandFrameRadius);
             }
             return changed;
         } catch (Throwable ignored) {
@@ -308,15 +393,19 @@ public class MainHook implements IXposedHookLoadPackage {
             try {
                 final ContentResolver cr = ctx.getContentResolver();
                 cfgTopBarHeight = Settings.System.getInt(cr, "zb_top_bar", cfgTopBarHeight);
-                cr.registerContentObserver(Settings.System.getUriFor("zb_top_bar"), false,
+                cfgLandTopBarHeight = Settings.System.getInt(cr, "zb_l_top_bar", cfgLandTopBarHeight);
+                cr.registerContentObserver(Settings.System.CONTENT_URI, true,
                         new ContentObserver(new Handler(Looper.getMainLooper())) {
                             @Override
-                            public void onChange(boolean selfChange) {
+                            public void onChange(boolean selfChange, Uri uri) {
                                 try {
                                     int nBar = Settings.System.getInt(cr, "zb_top_bar", cfgTopBarHeight);
-                                    if (nBar != cfgTopBarHeight) {
+                                    int lBar = Settings.System.getInt(cr, "zb_l_top_bar", cfgLandTopBarHeight);
+                                    if (nBar != cfgTopBarHeight || lBar != cfgLandTopBarHeight) {
                                         cfgTopBarHeight = nBar;
-                                        XposedBridge.log(TAG + "Zalo cap nhat zb_top_bar=" + cfgTopBarHeight);
+                                        cfgLandTopBarHeight = lBar;
+                                        XposedBridge.log(TAG + "Zalo cap nhat topBar: doc=" + cfgTopBarHeight
+                                                + ", ngang=" + cfgLandTopBarHeight);
                                         refreshLiveZaloBubble();
                                     }
                                 } catch (Throwable ignored) {}
@@ -334,7 +423,7 @@ public class MainHook implements IXposedHookLoadPackage {
             decor.post(() -> {
                 Activity act = resolveActivityFromDecor(decor);
                 if (act != null && isActivityBubble(act)) {
-                    compactBubbleTopPadding(decor);
+                    compactBubbleTopPadding(decor, act);
                     decor.requestApplyInsets();
                     decor.requestLayout();
                 }
@@ -439,6 +528,34 @@ public class MainHook implements IXposedHookLoadPackage {
         return dm.widthPixels > dm.heightPixels;
     }
 
+    private boolean isActivityLandscape(Activity act) {
+        if (act != null) {
+            try {
+                Configuration cfg = act.getResources().getConfiguration();
+                if (cfg != null && cfg.orientation != Configuration.ORIENTATION_UNDEFINED) {
+                    return cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return isLandscape(null);
+    }
+
+    private int getActiveTopBar(Activity act) {
+        return isActivityLandscape(act) ? cfgLandTopBarHeight : cfgTopBarHeight;
+    }
+
+    private int getActiveSysTopBar() {
+        return isLandscape(null) ? cfgLandTopBarHeight : cfgTopBarHeight;
+    }
+
+    private float getActiveIconRadius() {
+        return isLandscape(null) ? cfgLandIconRadius : cfgIconRadius;
+    }
+
+    private float getActiveFrameRadius() {
+        return isLandscape(null) ? cfgLandFrameRadius : cfgFrameRadius;
+    }
+
     private int getScreenH(Object posObj, boolean landscape) {
         if (posObj != null) {
             try {
@@ -455,54 +572,62 @@ public class MainHook implements IXposedHookLoadPackage {
                 : Math.max(dm.widthPixels, dm.heightPixels);
     }
 
-    private Insets getPositionerInsets(Object posObj) {
-        if (posObj == null) return null;
-        try {
-            Object ins = XposedHelpers.getObjectField(posObj, "mInsets");
-            if (ins instanceof Insets) return (Insets) ins;
-        } catch (Throwable ignored) {}
-        return null;
+    private int getScreenW(Object posObj, boolean landscape) {
+        if (posObj != null) {
+            try {
+                Object rObj = XposedHelpers.getObjectField(posObj, "mScreenRect");
+                if (rObj instanceof Rect) {
+                    Rect r = (Rect) rObj;
+                    if (r.width() > 0) return r.width();
+                }
+            } catch (Throwable ignored) {}
+        }
+        DisplayMetrics dm = Resources.getSystem().getDisplayMetrics();
+        return landscape
+                ? Math.max(dm.widthPixels, dm.heightPixels)
+                : Math.min(dm.widthPixels, dm.heightPixels);
     }
 
-    private int computeLandscapeChatTop(Object posObj, int origY) {
-        Insets ins = getPositionerInsets(posObj);
-        int topInset = (ins != null && ins.top > 0) ? ins.top : 0;
-        int preferredTop = Math.max(16, Math.min(topInset, 72) + 12);
-        if (origY > 0) {
-            return Math.min(origY, preferredTop);
-        }
-        return preferredTop;
+    private int computeLandscapeChatTop() {
+        return Math.max(0, cfgLandTopMargin);
     }
 
-    private int computeLandscapeBottomMargin(Object posObj) {
-        Insets ins = getPositionerInsets(posObj);
-        int navBottom = (ins != null && ins.bottom > 0) ? ins.bottom : 0;
-        int landBot = Math.min(Math.max(0, cfgBottomMargin), 44);
-        if (navBottom > 0 && landBot < Math.min(navBottom, 40)) {
-            landBot = Math.min(navBottom, 40);
-        }
-        return landBot;
+    private int computeLandscapeBottomMargin() {
+        return Math.max(0, cfgLandBottomMargin);
     }
 
     // ==================== HOOK SYSTEMUI (CHI BUBBLE) ====================
 
     private void hookSystemUI(ClassLoader cl) {
-        // 1. BubblePositioner: Tinh toa do chuan cho ca man hinh doc va man hinh ngang
+        // 1. BubblePositioner: Tinh toa do doc lap cho Man Doc va Man Ngang
         try {
             Class<?> posCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubblePositioner", cl);
             if (posCls != null) {
                 XposedBridge.hookAllMethods(posCls, "getExpandedBubbleXY", new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam p) {
-                        // O man hinh ngang cac icon xep thanh cot doc ben canh -> giu nguyen toa do Y goc de khong chong len nhau
-                        if (isLandscape(p.thisObject)) return;
-                        if (p.getResult() instanceof PointF) {
-                            ((PointF) p.getResult()).y = computeTargetIconTop();
+                        if (!(p.getResult() instanceof PointF)) return;
+                        PointF pt = (PointF) p.getResult();
+                        if (isLandscape(p.thisObject)) {
+                            int screenW = getScreenW(p.thisObject, true);
+                            int iconW = Math.max(120, Math.min(lastBubbleIconHeight, 200));
+                            float origX = pt.x;
+                            if (pt.x < screenW / 2f) {
+                                pt.x = cfgLandIconX;
+                            } else {
+                                pt.x = Math.max(0f, screenW - iconW - cfgLandIconX);
+                            }
+                            if (loggedOnce.add("land_xy:" + Math.round(origX) + ":" + Math.round(pt.x))) {
+                                XposedBridge.log(TAG + "v5.6 Landscape iconXY: origX=" + Math.round(origX)
+                                        + " -> newX=" + Math.round(pt.x) + ", y=" + Math.round(pt.y));
+                            }
+                            return;
                         }
+                        pt.y = computeTargetIconTop();
                     }
                 });
 
-                XposedBridge.hookAllMethods(posCls, "getExpandedViewY", new XC_MethodHook() {
+                XC_MethodHook yHook = new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam p) {
                         Object r = p.getResult();
@@ -512,8 +637,12 @@ public class MainHook implements IXposedHookLoadPackage {
 
                         int targetY;
                         if (isLandscape(p.thisObject)) {
-                            targetY = computeLandscapeChatTop(p.thisObject, origY);
+                            targetY = computeLandscapeChatTop();
                             lastLandscapeChatTop = targetY;
+                            if (loggedOnce.add("land_y:" + p.method.getName() + ":" + origY + ":" + targetY)) {
+                                XposedBridge.log(TAG + "v5.6 Landscape " + p.method.getName()
+                                        + ": origY=" + origY + " -> targetY=" + targetY);
+                            }
                         } else {
                             targetY = computeTargetChatTop();
                         }
@@ -521,7 +650,9 @@ public class MainHook implements IXposedHookLoadPackage {
                         if (r instanceof Float) p.setResult((float) targetY);
                         else if (r instanceof Integer) p.setResult(targetY);
                     }
-                });
+                };
+                XposedBridge.hookAllMethods(posCls, "getExpandedViewY", yHook);
+                XposedBridge.hookAllMethods(posCls, "getExpandedViewYTopAligned", yHook);
 
                 XC_MethodHook hHook = new XC_MethodHook() {
                     @Override
@@ -530,13 +661,13 @@ public class MainHook implements IXposedHookLoadPackage {
                         int screenH = getScreenH(p.thisObject, land);
                         int maxH;
                         if (land) {
-                            int chatTop = (lastLandscapeChatTop >= 0 && lastLandscapeChatTop < screenH / 3)
+                            int chatTop = (lastLandscapeChatTop >= 0 && lastLandscapeChatTop < screenH / 2)
                                     ? lastLandscapeChatTop
-                                    : computeLandscapeChatTop(p.thisObject, 0);
-                            int landBot = computeLandscapeBottomMargin(p.thisObject);
+                                    : computeLandscapeChatTop();
+                            int landBot = computeLandscapeBottomMargin();
                             maxH = Math.max(360, screenH - chatTop - landBot);
                             if (loggedOnce.add("land_layout:" + screenH + ":" + chatTop + ":" + maxH)) {
-                                XposedBridge.log(TAG + "v5.4 Landscape: screenH=" + screenH
+                                XposedBridge.log(TAG + "v5.6 Landscape: screenH=" + screenH
                                         + ", chatTop=" + chatTop + ", bot=" + landBot + ", maxH=" + maxH);
                             }
                         } else {
@@ -553,17 +684,44 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(posCls, "getExpandedViewContainerPadding", new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam p) {
-                        // O man hinh ngang giu nguyen le trai/phai goc de tranh de len cot icon doc va camera duc lo
-                        if (isLandscape(p.thisObject)) return;
-                        if (cfgSidePadding < 0) return;
-                        if (p.getResult() instanceof int[]) {
-                            int[] pad = (int[]) p.getResult();
-                            if (pad.length >= 4) {
-                                pad[0] = cfgSidePadding;
-                                pad[2] = cfgSidePadding;
-                                p.setResult(pad);
+                        if (!(p.getResult() instanceof int[])) return;
+                        int[] pad = (int[]) p.getResult();
+                        if (pad.length < 4) return;
+
+                        if (isLandscape(p.thisObject)) {
+                            int o0 = pad[0], o1 = pad[1], o2 = pad[2], o3 = pad[3];
+                            boolean iconsOnLeft;
+                            if (o0 != o2) {
+                                iconsOnLeft = (o0 > o2);
+                            } else if (p.args != null && p.args.length > 0 && p.args[0] instanceof Boolean) {
+                                iconsOnLeft = (Boolean) p.args[0];
+                            } else {
+                                iconsOnLeft = true;
                             }
+
+                            pad[1] = 0;
+                            pad[3] = 0;
+                            if (iconsOnLeft) {
+                                pad[0] = Math.max(0, cfgLandIconGap);
+                                pad[2] = Math.max(0, cfgLandOtherPad);
+                            } else {
+                                pad[2] = Math.max(0, cfgLandIconGap);
+                                pad[0] = Math.max(0, cfgLandOtherPad);
+                            }
+
+                            if (loggedOnce.add("land_pad:" + o0 + "," + o1 + "," + o2 + "," + o3
+                                    + "->" + pad[0] + "," + pad[1] + "," + pad[2] + "," + pad[3])) {
+                                XposedBridge.log(TAG + "v5.6 Landscape pad: [" + o0 + "," + o1 + "," + o2 + "," + o3
+                                        + "] -> [" + pad[0] + "," + pad[1] + "," + pad[2] + "," + pad[3] + "]");
+                            }
+                            p.setResult(pad);
+                            return;
                         }
+
+                        if (cfgSidePadding < 0) return;
+                        pad[0] = cfgSidePadding;
+                        pad[2] = cfgSidePadding;
+                        p.setResult(pad);
                     }
                 });
             }
@@ -622,14 +780,15 @@ public class MainHook implements IXposedHookLoadPackage {
                     XposedBridge.hookMethod(drawMethod, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam p) {
-                            if (cfgIconRadius <= 0f || !iconCls.isInstance(p.thisObject)) return;
+                            float iconR = getActiveIconRadius();
+                            if (iconR <= 0f || !iconCls.isInstance(p.thisObject)) return;
                             if (p.args == null || p.args.length == 0 || !(p.args[0] instanceof Canvas)) return;
                             View v = (View) p.thisObject;
                             if (v.getWidth() > 0 && v.getHeight() > 0) {
                                 Canvas c = (Canvas) p.args[0];
                                 p.setObjectExtra("sc", c.save());
                                 Path path = new Path();
-                                float r = Math.min(cfgIconRadius, Math.min(v.getWidth(), v.getHeight()) / 2f);
+                                float r = Math.min(iconR, Math.min(v.getWidth(), v.getHeight()) / 2f);
                                 path.addRoundRect(new RectF(0f, 0f, v.getWidth(), v.getHeight()), r, r, Path.Direction.CW);
                                 c.clipPath(path);
                             }
@@ -690,10 +849,11 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(tvCls, "setCornerRadius", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
-                        if (cfgFrameRadius >= 0f && isBubbleTaskView(p.thisObject)
+                        float frameR = getActiveFrameRadius();
+                        if (frameR >= 0f && isBubbleTaskView(p.thisObject)
                                 && p.args != null && p.args.length > 0 && p.args[0] instanceof Float) {
                             float oldR = (Float) p.args[0];
-                            if (oldR > 0f) p.args[0] = cfgFrameRadius;
+                            if (oldR > 0f) p.args[0] = frameR;
                         }
                     }
                 });
@@ -701,14 +861,15 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(tvCls, "setCaptionInsets", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
-                        if (cfgTopBarHeight < 0 || !isBubbleTaskView(p.thisObject)) return;
+                        int topBar = getActiveSysTopBar();
+                        if (topBar < 0 || !isBubbleTaskView(p.thisObject)) return;
                         if (p.args != null && p.args.length > 0 && p.args[0] instanceof Insets) {
                             Insets ins = (Insets) p.args[0];
-                            if (ins.top > cfgTopBarHeight) {
-                                if (loggedOnce.add("tv_cap:" + ins.top)) {
-                                    XposedBridge.log(TAG + "TaskView.setCaptionInsets top: " + ins.top + " -> " + cfgTopBarHeight);
+                            if (ins.top > topBar) {
+                                if (loggedOnce.add("tv_cap:" + ins.top + ":" + topBar)) {
+                                    XposedBridge.log(TAG + "TaskView.setCaptionInsets top: " + ins.top + " -> " + topBar);
                                 }
-                                p.args[0] = Insets.of(ins.left, cfgTopBarHeight, ins.right, ins.bottom);
+                                p.args[0] = Insets.of(ins.left, topBar, ins.right, ins.bottom);
                             }
                         }
                     }
@@ -750,14 +911,15 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(ctrlCls, "setCaptionInsets", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
-                        if (cfgTopBarHeight < 0 || !bubbleTaskControllers.containsKey(p.thisObject)) return;
+                        int topBar = getActiveSysTopBar();
+                        if (topBar < 0 || !bubbleTaskControllers.containsKey(p.thisObject)) return;
                         if (p.args != null && p.args.length > 0 && p.args[0] instanceof Insets) {
                             Insets ins = (Insets) p.args[0];
-                            if (ins.top > cfgTopBarHeight) {
-                                if (loggedOnce.add("ctrl_cap:" + ins.top)) {
-                                    XposedBridge.log(TAG + "TaskController.setCaptionInsets top: " + ins.top + " -> " + cfgTopBarHeight);
+                            if (ins.top > topBar) {
+                                if (loggedOnce.add("ctrl_cap:" + ins.top + ":" + topBar)) {
+                                    XposedBridge.log(TAG + "TaskController.setCaptionInsets top: " + ins.top + " -> " + topBar);
                                 }
-                                p.args[0] = Insets.of(ins.left, cfgTopBarHeight, ins.right, ins.bottom);
+                                p.args[0] = Insets.of(ins.left, topBar, ins.right, ins.bottom);
                             }
                         }
                     }
@@ -773,11 +935,12 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(scTx, "setCornerRadius", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
-                        if (cfgFrameRadius >= 0f && p.args != null && p.args.length >= 2
+                        float frameR = getActiveFrameRadius();
+                        if (frameR >= 0f && p.args != null && p.args.length >= 2
                                 && p.args[0] != null && p.args[1] instanceof Float
                                 && bubbleSurfaceControls.containsKey(p.args[0])) {
                             float oldR = (Float) p.args[1];
-                            if (oldR > 0f) p.args[1] = cfgFrameRadius;
+                            if (oldR > 0f) p.args[1] = frameR;
                         }
                     }
                 });
@@ -792,18 +955,19 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(wctCls, "addInsetsSource", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
-                        if (cfgTopBarHeight < 0 || p.args == null || p.args.length < 5) return;
+                        int topBar = getActiveSysTopBar();
+                        if (topBar < 0 || p.args == null || p.args.length < 5) return;
                         if (!bubbleTaskTokens.containsKey(p.args[0])) return;
                         if (p.args[3] instanceof Integer && p.args[4] instanceof Rect) {
                             int type = (Integer) p.args[3];
                             Rect frame = (Rect) p.args[4];
                             if (type == WindowInsets.Type.captionBar() && frame != null) {
                                 int h = frame.height();
-                                if (h > cfgTopBarHeight && h < 260) {
-                                    if (loggedOnce.add("wct_cap:" + h)) {
-                                        XposedBridge.log(TAG + "WCT.addInsetsSource (Bubble only) h: " + h + " -> " + cfgTopBarHeight);
+                                if (h > topBar && h < 260) {
+                                    if (loggedOnce.add("wct_cap:" + h + ":" + topBar)) {
+                                        XposedBridge.log(TAG + "WCT.addInsetsSource (Bubble only) h: " + h + " -> " + topBar);
                                     }
-                                    frame.bottom = frame.top + cfgTopBarHeight;
+                                    frame.bottom = frame.top + topBar;
                                 }
                             }
                         }
@@ -835,17 +999,18 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     private void roundIconDeep(View v, int depth) {
-        if (v == null || cfgIconRadius <= 0f || depth > 3) return;
-        setRoundOutline(v, cfgIconRadius);
+        float iconR = getActiveIconRadius();
+        if (v == null || iconR <= 0f || depth > 3) return;
+        setRoundOutline(v, iconR);
 
         Drawable bg = v.getBackground();
         if (bg instanceof ColorDrawable) {
             GradientDrawable gd = new GradientDrawable();
             gd.setColor(((ColorDrawable) bg).getColor());
-            gd.setCornerRadius(cfgIconRadius);
+            gd.setCornerRadius(iconR);
             v.setBackground(gd);
         } else if (bg instanceof GradientDrawable) {
-            ((GradientDrawable) bg).setCornerRadius(cfgIconRadius);
+            ((GradientDrawable) bg).setCornerRadius(iconR);
         }
 
         try {
@@ -887,8 +1052,8 @@ public class MainHook implements IXposedHookLoadPackage {
             }
         }
 
-        if (cfgFrameRadius < 0f) return;
-        float r = cfgFrameRadius;
+        float r = getActiveFrameRadius();
+        if (r < 0f) return;
         try { XposedHelpers.setFloatField(expObj, "mCornerRadius", r); } catch (Throwable ignored) {}
         try {
             Object tv = XposedHelpers.getObjectField(expObj, "mTaskView");
@@ -933,7 +1098,7 @@ public class MainHook implements IXposedHookLoadPackage {
                         final View fDecor = decor;
                         fDecor.post(() -> {
                             fDecor.requestApplyInsets();
-                            compactBubbleTopPadding(fDecor);
+                            compactBubbleTopPadding(fDecor, act);
                         });
                     }
                 }
@@ -962,7 +1127,8 @@ public class MainHook implements IXposedHookLoadPackage {
                             ensureZaloSettings(act);
                             lastZaloBubbleDecor = new WeakReference<>(decor);
 
-                            if (cfgTopBarHeight < 0) return;
+                            int topBar = getActiveTopBar(act);
+                            if (topBar < 0) return;
 
                             WindowInsets in = (WindowInsets) p.args[0];
                             Insets sb = in.getInsets(WindowInsets.Type.statusBars());
@@ -976,17 +1142,17 @@ public class MainHook implements IXposedHookLoadPackage {
                             Insets gest = in.getInsets(WindowInsets.Type.mandatorySystemGestures());
                             Insets sysGest = in.getInsets(WindowInsets.Type.systemGestures());
 
-                            if (sb.top > cfgTopBarHeight || cap.top > cfgTopBarHeight
-                                    || sbIgn.top > cfgTopBarHeight || capIgn.top > cfgTopBarHeight
-                                    || sysTop > cfgTopBarHeight) {
+                            if (sb.top > topBar || cap.top > topBar
+                                    || sbIgn.top > topBar || capIgn.top > topBar
+                                    || sysTop > topBar) {
                                 WindowInsets.Builder b = new WindowInsets.Builder(in);
-                                b.setInsets(WindowInsets.Type.statusBars(), clampTop(sb, cfgTopBarHeight));
-                                b.setInsets(WindowInsets.Type.captionBar(), clampTop(cap, cfgTopBarHeight));
-                                b.setInsetsIgnoringVisibility(WindowInsets.Type.statusBars(), clampTop(sbIgn, cfgTopBarHeight));
-                                b.setInsetsIgnoringVisibility(WindowInsets.Type.captionBar(), clampTop(capIgn, cfgTopBarHeight));
-                                b.setInsets(WindowInsets.Type.tappableElement(), clampTop(tap, cfgTopBarHeight));
-                                b.setInsets(WindowInsets.Type.mandatorySystemGestures(), clampTop(gest, cfgTopBarHeight));
-                                b.setInsets(WindowInsets.Type.systemGestures(), clampTop(sysGest, cfgTopBarHeight));
+                                b.setInsets(WindowInsets.Type.statusBars(), clampTop(sb, topBar));
+                                b.setInsets(WindowInsets.Type.captionBar(), clampTop(cap, topBar));
+                                b.setInsetsIgnoringVisibility(WindowInsets.Type.statusBars(), clampTop(sbIgn, topBar));
+                                b.setInsetsIgnoringVisibility(WindowInsets.Type.captionBar(), clampTop(capIgn, topBar));
+                                b.setInsets(WindowInsets.Type.tappableElement(), clampTop(tap, topBar));
+                                b.setInsets(WindowInsets.Type.mandatorySystemGestures(), clampTop(gest, topBar));
+                                b.setInsets(WindowInsets.Type.systemGestures(), clampTop(sysGest, topBar));
                                 p.args[0] = b.build();
                             }
                         }
@@ -996,12 +1162,11 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.log(TAG + "Loi hook dispatchApplyWindowInsets Zalo: " + t.getMessage());
             }
 
-            // Bat nhan giu 550ms tren vung thanh tieu de (0..76dp tu mep tren) qua DecorView.dispatchTouchEvent
-            // Hoat dong doc lap voi ten class header cua Zalo va khong bi le thuoc ActionBar
+            // Bat nhan giu 550ms tren vung thanh tieu de qua DecorView.dispatchTouchEvent
             try {
                 Method decorTouchMethod = findDeclaredMethodUp(decorCls, "dispatchTouchEvent", MotionEvent.class);
                 if (decorTouchMethod != null) {
-                    XposedBridge.log(TAG + "v5.4: Da hook " + decorTouchMethod.getDeclaringClass().getSimpleName()
+                    XposedBridge.log(TAG + "v5.6: Da hook " + decorTouchMethod.getDeclaringClass().getSimpleName()
                             + ".dispatchTouchEvent cho vung tieu de");
                     XposedBridge.hookMethod(decorTouchMethod, new XC_MethodHook() {
                         @Override
@@ -1014,13 +1179,13 @@ public class MainHook implements IXposedHookLoadPackage {
                             final Activity act = resolveActivityFromDecor(decor);
                             if (act == null || !isActivityBubble(act)) return;
 
-                            // Chi xu ly cua so chinh cua ZaloBubbleActivity (bo qua Dialog / Popup)
                             Window win = act.getWindow();
                             if (win == null || win.peekDecorView() != decor) return;
 
                             MotionEvent ev = (MotionEvent) p.args[0];
                             int action = ev.getActionMasked();
-                            int headerZonePx = Math.max(200, cfgTopBarHeight + dp(act, 56));
+                            int topBar = getActiveTopBar(act);
+                            int headerZonePx = Math.max(200, topBar + dp(act, 56));
 
                             if (action == MotionEvent.ACTION_DOWN) {
                                 cancelLongPress(decor);
@@ -1036,12 +1201,11 @@ public class MainHook implements IXposedHookLoadPackage {
                                             pendingLongPress = null;
                                             if (!decor.isAttachedToWindow() || act.isFinishing() || act.isDestroyed()) return;
                                             lpTriggered = true;
-                                            XposedBridge.log(TAG + "v5.4: Kich hoat bang chinh (localY="
-                                                    + (int) lpDownLocalY + "px / zone=" + headerZonePx + "px)");
+                                            XposedBridge.log(TAG + "v5.6: Kich hoat bang chinh (localY="
+                                                    + (int) lpDownLocalY + "px, land=" + isActivityLandscape(act) + ")");
                                             try {
                                                 decor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                                             } catch (Throwable ignored) {}
-                                            // Huy ngay trang thai nhan cua Zalo de khong bat nham tab thong tin nhom/nguoi chat
                                             try {
                                                 long now = android.os.SystemClock.uptimeMillis();
                                                 MotionEvent cancelEv = MotionEvent.obtain(now, now,
@@ -1063,7 +1227,7 @@ public class MainHook implements IXposedHookLoadPackage {
                                 if (!lpTriggered && pendingLongPress != null) {
                                     float dx = ev.getRawX() - lpDownX;
                                     float dy = ev.getRawY() - lpDownY;
-                                    if (dx * dx + dy * dy > 4096f) { // > 64px (~21dp) chong rung tay
+                                    if (dx * dx + dy * dy > 4096f) {
                                         cancelLongPress(decor);
                                     }
                                 }
@@ -1085,19 +1249,20 @@ public class MainHook implements IXposedHookLoadPackage {
             }
         }
 
-        // Hook com.zing.zalo.zview.actionbar.ActionBar:
-        // (1) Nen khoang dem phia tren trong ZaloBubbleActivity
-        // (2) Bat thao tac nhan giu 0.6s tren thanh tieu de de mo bang tinh chinh thanh truot
+        // Hook com.zing.zalo.zview.actionbar.ActionBar (nen khoang dem phia tren theo tung che do Doc/Ngang)
         try {
             final Class<?> abCls = XposedHelpers.findClassIfExists("com.zing.zalo.zview.actionbar.ActionBar", cl);
             if (abCls != null) {
                 XposedBridge.hookAllMethods(abCls, "onMeasure", new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam p) {
-                        if (cfgTopBarHeight < 0 || !(p.thisObject instanceof ViewGroup)) return;
+                        if (!(p.thisObject instanceof ViewGroup)) return;
                         ViewGroup ab = (ViewGroup) p.thisObject;
                         Activity act = resolveActivityFromView(ab);
                         if (act == null || !isActivityBubble(act)) return;
+
+                        int topBar = getActiveTopBar(act);
+                        if (topBar < 0) return;
 
                         ensureZaloSettings(act);
                         lastZaloActionBar = new WeakReference<>(ab);
@@ -1110,8 +1275,8 @@ public class MainHook implements IXposedHookLoadPackage {
                         }
 
                         Integer origTop = zaloActionBarOrigTop.get(ab);
-                        if (origTop != null && origTop > cfgTopBarHeight) {
-                            int delta = origTop - cfgTopBarHeight;
+                        if (origTop != null && origTop > topBar) {
+                            int delta = origTop - topBar;
                             int w = ab.getMeasuredWidth();
                             int h = ab.getMeasuredHeight();
                             if (h - delta >= 80) {
@@ -1124,10 +1289,13 @@ public class MainHook implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(abCls, "onLayout", new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam p) {
-                        if (cfgTopBarHeight < 0 || !(p.thisObject instanceof ViewGroup)) return;
+                        if (!(p.thisObject instanceof ViewGroup)) return;
                         ViewGroup ab = (ViewGroup) p.thisObject;
                         Activity act = resolveActivityFromView(ab);
                         if (act == null || !isActivityBubble(act)) return;
+
+                        int topBar = getActiveTopBar(act);
+                        if (topBar < 0) return;
 
                         ensureZaloSettings(act);
                         lastZaloActionBar = new WeakReference<>(ab);
@@ -1158,9 +1326,9 @@ public class MainHook implements IXposedHookLoadPackage {
                             if (minChildTop >= 60 && minChildTop <= 220) {
                                 zaloActionBarOrigTop.put(ab, minChildTop);
                                 storedOrig = minChildTop;
-                                if (loggedOnce.add("z_ab_shrink:" + minChildTop)) {
-                                    XposedBridge.log(TAG + "Zalo ActionBar Bubble: nen dem tren "
-                                            + minChildTop + "px -> " + cfgTopBarHeight + "px");
+                                if (loggedOnce.add("z_ab_shrink:" + curOrient + ":" + minChildTop)) {
+                                    XposedBridge.log(TAG + "Zalo ActionBar Bubble (o=" + curOrient + "): nen dem tren "
+                                            + minChildTop + "px -> " + topBar + "px");
                                 }
                                 ab.post(ab::requestLayout);
                             } else {
@@ -1168,7 +1336,7 @@ public class MainHook implements IXposedHookLoadPackage {
                             }
                         }
 
-                        int targetTop = Math.min(storedOrig, cfgTopBarHeight);
+                        int targetTop = Math.min(storedOrig, topBar);
                         int shiftUp = minChildTop - targetTop;
                         if (shiftUp != 0) {
                             for (int i = 0; i < ab.getChildCount(); i++) {
@@ -1181,7 +1349,6 @@ public class MainHook implements IXposedHookLoadPackage {
                         }
                     }
                 });
-
             }
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Loi hook ActionBar Zalo: " + t.getMessage());
@@ -1198,8 +1365,9 @@ public class MainHook implements IXposedHookLoadPackage {
                             Activity act = resolveActivityFromView(v);
                             if (act == null || !isActivityBubble(act)) return;
                             ensureZaloSettings(act);
-                            if (cfgTopBarHeight >= 0 && v.getMeasuredHeight() > cfgTopBarHeight) {
-                                XposedHelpers.callMethod(v, "setMeasuredDimension", v.getMeasuredWidth(), cfgTopBarHeight);
+                            int topBar = getActiveTopBar(act);
+                            if (topBar >= 0 && v.getMeasuredHeight() > topBar) {
+                                XposedHelpers.callMethod(v, "setMeasuredDimension", v.getMeasuredWidth(), topBar);
                             }
                         }
                     }
@@ -1215,20 +1383,22 @@ public class MainHook implements IXposedHookLoadPackage {
         pendingLongPress = null;
     }
 
-    // ==================== BANG CHINH THANH TRUOT NGAY TREN BONG BONG ZALO ====================
+    // ==================== BANG CHINH 2 CHE DO DOC & NGANG RIENG BIET ====================
 
     private static class SliderRow {
         final int min;
         final int max;
         final SeekBar seekBar;
         final TextView valueTv;
+        final View container;
         int current;
 
-        SliderRow(int min, int max, SeekBar seekBar, TextView valueTv, int initial) {
+        SliderRow(int min, int max, SeekBar seekBar, TextView valueTv, View container, int initial) {
             this.min = min;
             this.max = max;
             this.seekBar = seekBar;
             this.valueTv = valueTv;
+            this.container = container;
             setValue(initial);
         }
 
@@ -1248,14 +1418,27 @@ public class MainHook implements IXposedHookLoadPackage {
             Dialog prev = activeConfigDialogRef.get();
             if (prev != null && prev.isShowing()) return;
 
+            final boolean startLandscape = isActivityLandscape(act);
             final ContentResolver cr = act.getContentResolver();
-            int curTop = readSysInt(cr, "zb_top_margin", DEF_TOP_MARGIN);
-            int curGap = readSysInt(cr, "zb_gap", DEF_GAP);
-            int curBar = readSysInt(cr, "zb_top_bar", DEF_TOP_BAR);
-            int curBot = readSysInt(cr, "zb_bottom_margin", DEF_BOTTOM_MARGIN);
-            int curIconR = readSysInt(cr, "zb_icon_radius", DEF_ICON_RADIUS);
-            int curFrameR = readSysInt(cr, "zb_frame_radius", DEF_FRAME_RADIUS);
-            int curPad = readSysInt(cr, "zb_side_padding", DEF_SIDE_PADDING);
+
+            // Doc gia tri Man doc
+            int pTop = readSysInt(cr, "zb_top_margin", DEF_TOP_MARGIN);
+            int pGap = readSysInt(cr, "zb_gap", DEF_GAP);
+            int pBar = readSysInt(cr, "zb_top_bar", DEF_TOP_BAR);
+            int pBot = readSysInt(cr, "zb_bottom_margin", DEF_BOTTOM_MARGIN);
+            int pIconR = readSysInt(cr, "zb_icon_radius", DEF_ICON_RADIUS);
+            int pFrameR = readSysInt(cr, "zb_frame_radius", DEF_FRAME_RADIUS);
+            int pPad = readSysInt(cr, "zb_side_padding", DEF_SIDE_PADDING);
+
+            // Doc gia tri Man ngang
+            int lIconX = readSysInt(cr, "zb_l_icon_x", DEF_L_ICON_X);
+            int lIconGap = readSysInt(cr, "zb_l_icon_gap", DEF_L_ICON_GAP);
+            int lOtherPad = readSysInt(cr, "zb_l_other_pad", DEF_L_OTHER_PAD);
+            int lTop = readSysInt(cr, "zb_l_top_margin", DEF_L_TOP_MARGIN);
+            int lBot = readSysInt(cr, "zb_l_bottom_margin", DEF_L_BOTTOM_MARGIN);
+            int lBar = readSysInt(cr, "zb_l_top_bar", DEF_L_TOP_BAR);
+            int lIconR = readSysInt(cr, "zb_l_icon_radius", DEF_L_ICON_RADIUS);
+            int lFrameR = readSysInt(cr, "zb_l_frame_radius", DEF_L_FRAME_RADIUS);
 
             Dialog tmpDialog;
             try {
@@ -1269,7 +1452,7 @@ public class MainHook implements IXposedHookLoadPackage {
 
             LinearLayout card = new LinearLayout(act);
             card.setOrientation(LinearLayout.VERTICAL);
-            int p14 = dp(act, 14);
+            int p14 = dp(act, startLandscape ? 12 : 14);
             card.setPadding(p14, p14, p14, p14);
             GradientDrawable cardBg = new GradientDrawable();
             cardBg.setColor(Color.parseColor("#EE1C1E22"));
@@ -1277,52 +1460,121 @@ public class MainHook implements IXposedHookLoadPackage {
             cardBg.setStroke(dp(act, 1), Color.parseColor("#33FFFFFF"));
             card.setBackground(cardBg);
 
-            // Tieu de bang
+            // Tieu de + phu de
             TextView titleTv = new TextView(act);
-            titleTv.setText("Tinh ch\u1ec9nh Bong b\u00f3ng Zalo (v5.4)");
+            titleTv.setText("Tinh ch\u1ec9nh Bong b\u00f3ng Zalo (v5.6)");
             titleTv.setTextColor(Color.WHITE);
             titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
             titleTv.setTypeface(Typeface.DEFAULT_BOLD);
             card.addView(titleTv);
 
-            TextView subTv = new TextView(act);
-            subTv.setText("K\u00e9o thanh tr\u01b0\u1ee3t ho\u1eb7c b\u1ea5m - / + t\u1eebng pixel");
+            final TextView subTv = new TextView(act);
+            subTv.setText(startLandscape ? "\u0110ang ch\u1ec9nh: M\u00e0n ngang \u2022 K\u00e9o ho\u1eb7c b\u1ea5m - / + t\u1eebng px" : "\u0110ang ch\u1ec9nh: M\u00e0n d\u1ecdc \u2022 K\u00e9o ho\u1eb7c b\u1ea5m - / + t\u1eebng px");
             subTv.setTextColor(Color.parseColor("#9BA3B0"));
             subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            subTv.setPadding(0, dp(act, 2), 0, dp(act, 10));
+            subTv.setPadding(0, dp(act, 2), 0, dp(act, 8));
             card.addView(subTv);
 
-            // Vung cuon chua 7 thanh truot
+            // Thanh chuyen 2 tab: [ Man doc (7) ] | [ Man ngang (8) ]
+            LinearLayout tabBar = new LinearLayout(act);
+            tabBar.setOrientation(LinearLayout.HORIZONTAL);
+            tabBar.setPadding(dp(act, 3), dp(act, 3), dp(act, 3), dp(act, 3));
+            GradientDrawable tabBarBg = new GradientDrawable();
+            tabBarBg.setColor(Color.parseColor("#252930"));
+            tabBarBg.setCornerRadius(dp(act, 11));
+            tabBar.setBackground(tabBarBg);
+
+            final TextView tabPortrait = makeTabButton(act, "M\u00e0n d\u1ecdc (7)");
+            final TextView tabLandscape = makeTabButton(act, "M\u00e0n ngang (8)");
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, dp(act, 34), 1f);
+            tabBar.addView(tabPortrait, tLp);
+            tabBar.addView(tabLandscape, tLp);
+
+            LinearLayout.LayoutParams tabBarLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tabBarLp.bottomMargin = dp(act, 8);
+            card.addView(tabBar, tabBarLp);
+
+            // Vung cuon chua 2 giao dien tach biet (dang luoi 2 cot khi xoay ngang)
             ScrollView scroll = new ScrollView(act);
             scroll.setVerticalScrollBarEnabled(true);
-            LinearLayout list = new LinearLayout(act);
-            list.setOrientation(LinearLayout.VERTICAL);
-            scroll.addView(list, new ViewGroup.LayoutParams(
+            FrameLayout tabContent = new FrameLayout(act);
+            scroll.addView(tabContent, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            final SliderRow rTop = addSliderRow(act, list, "V\u1ecb tr\u00ed h\u00e0ng icon (TOP_MARGIN)", -150, 100, curTop);
-            final SliderRow rGap = addSliderRow(act, list, "Kho\u1ea3ng h\u1edf icon \u2194 khung (GAP)", -100, 100, curGap);
-            final SliderRow rBar = addSliderRow(act, list, "\u0110\u1ec7m tr\u00ean ti\u00eau \u0111\u1ec1 / d\u1ea5u \u2022\u2022\u2022 (TOP_BAR)", 0, 120, curBar);
-            final SliderRow rBot = addSliderRow(act, list, "\u0110\u1ec7m \u0111\u00e1y ch\u1ed1ng c\u1eaft \u00f4 nh\u1eadp (BOTTOM)", 0, 200, curBot);
-            final SliderRow rIcon = addSliderRow(act, list, "Bo g\u00f3c 2 \u00f4 icon tr\u00ean (ICON_RADIUS)", 0, 100, curIconR);
-            final SliderRow rFrame = addSliderRow(act, list, "Bo g\u00f3c khung chat (FRAME_RADIUS)", 0, 180, curFrameR);
-            final SliderRow rPad = addSliderRow(act, list, "L\u1ec1 ngang 2 b\u00ean khung (SIDE_PADDING)", 0, 80, curPad);
+            // Panel 1: Man doc (7 thanh truot)
+            final SliderRow rPTop = createSliderRow(act, "V\u1ecb tr\u00ed h\u00e0ng icon (TOP_MARGIN)", -150, 100, pTop);
+            final SliderRow rPGap = createSliderRow(act, "Kho\u1ea3ng h\u1edf icon \u2194 khung (GAP)", -100, 100, pGap);
+            final SliderRow rPBar = createSliderRow(act, "\u0110\u1ec7m tr\u00ean ti\u00eau \u0111\u1ec1 / \u2022\u2022\u2022 (TOP_BAR)", 0, 120, pBar);
+            final SliderRow rPBot = createSliderRow(act, "\u0110\u1ec7m \u0111\u00e1y \u00f4 nh\u1eadp (BOTTOM)", 0, 200, pBot);
+            final SliderRow rPIcon = createSliderRow(act, "Bo g\u00f3c 2 \u00f4 icon (ICON_RADIUS)", 0, 100, pIconR);
+            final SliderRow rPFrame = createSliderRow(act, "Bo g\u00f3c khung chat (FRAME_RADIUS)", 0, 180, pFrameR);
+            final SliderRow rPPad = createSliderRow(act, "L\u1ec1 ngang 2 b\u00ean (SIDE_PADDING)", 0, 80, pPad);
+
+            final LinearLayout portraitPanel = buildSliderPanel(act, startLandscape,
+                    new SliderRow[]{ rPTop, rPGap, rPBar, rPBot, rPIcon, rPFrame, rPPad });
+
+            // Panel 2: Man ngang (8 thanh truot doc lap)
+            final SliderRow rLIconX = createSliderRow(act, "L\u1ec1 c\u1ea1nh c\u1ed9t icon (ICON_EDGE_X)", 0, 160, lIconX);
+            final SliderRow rLIconGap = createSliderRow(act, "L\u1ec1 ph\u00eda c\u1ed9t icon (ICON_SIDE_PAD)", 140, 420, lIconGap);
+            final SliderRow rLOtherPad = createSliderRow(act, "L\u1ec1 c\u1ea1nh \u0111\u1ed1i di\u1ec7n (OTHER_SIDE_PAD)", 0, 200, lOtherPad);
+            final SliderRow rLTop = createSliderRow(act, "L\u1ec1 tr\u00ean khung (TOP_MARGIN)", 0, 160, lTop);
+            final SliderRow rLBot = createSliderRow(act, "L\u1ec1 \u0111\u00e1y khung (BOTTOM_MARGIN)", 0, 160, lBot);
+            final SliderRow rLBar = createSliderRow(act, "\u0110\u1ec7m tr\u00ean ti\u00eau \u0111\u1ec1 / \u2022\u2022\u2022 (TOP_BAR)", 0, 120, lBar);
+            final SliderRow rLIconR = createSliderRow(act, "Bo g\u00f3c c\u1ed9t icon (ICON_RADIUS)", 0, 100, lIconR);
+            final SliderRow rLFrameR = createSliderRow(act, "Bo g\u00f3c khung chat (FRAME_RADIUS)", 0, 180, lFrameR);
+
+            final LinearLayout landscapePanel = buildSliderPanel(act, startLandscape,
+                    new SliderRow[]{ rLIconX, rLIconGap, rLOtherPad, rLTop, rLBot, rLBar, rLIconR, rLFrameR });
+
+            tabContent.addView(portraitPanel, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            tabContent.addView(landscapePanel, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            final boolean[] showingLandscape = new boolean[]{ startLandscape };
+            final Runnable syncTabUi = new Runnable() {
+                @Override
+                public void run() {
+                    boolean landTab = showingLandscape[0];
+                    portraitPanel.setVisibility(landTab ? View.GONE : View.VISIBLE);
+                    landscapePanel.setVisibility(landTab ? View.VISIBLE : View.GONE);
+                    subTv.setText(landTab ? "\u0110ang ch\u1ec9nh: M\u00e0n ngang \u2022 K\u00e9o ho\u1eb7c b\u1ea5m - / + t\u1eebng px" : "\u0110ang ch\u1ec9nh: M\u00e0n d\u1ecdc \u2022 K\u00e9o ho\u1eb7c b\u1ea5m - / + t\u1eebng px");
+                    styleTabButton(act, tabPortrait, !landTab);
+                    styleTabButton(act, tabLandscape, landTab);
+                    scroll.scrollTo(0, 0);
+                }
+            };
+            syncTabUi.run();
+
+            tabPortrait.setOnClickListener(v -> {
+                if (showingLandscape[0]) {
+                    showingLandscape[0] = false;
+                    syncTabUi.run();
+                }
+            });
+            tabLandscape.setOnClickListener(v -> {
+                if (!showingLandscape[0]) {
+                    showingLandscape[0] = true;
+                    syncTabUi.run();
+                }
+            });
 
             LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
             card.addView(scroll, scrollLp);
 
-            // Hang nut bam: Mac dinh | Dong | Ap dung
+            // Hang nut bam: Mac dinh (chi reset tab dang chon) | Dong | Ap dung (luu ca 2 che do)
             LinearLayout btnRow = new LinearLayout(act);
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             btnRow.setGravity(Gravity.CENTER_VERTICAL);
-            btnRow.setPadding(0, dp(act, 10), 0, 0);
+            btnRow.setPadding(0, dp(act, 8), 0, 0);
 
             TextView btnReset = makeDialogButton(act, "M\u1eb7c \u0111\u1ecbnh", "#2C3038", "#D8DEE9");
             TextView btnClose = makeDialogButton(act, "\u0110\u00f3ng", "#2C3038", "#D8DEE9");
             TextView btnApply = makeDialogButton(act, "\u00c1p d\u1ee5ng", "#2D7FF9", "#FFFFFF");
 
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, dp(act, 38), 1f);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, dp(act, 36), 1f);
             bLp.setMargins(dp(act, 3), 0, dp(act, 3), 0);
             btnRow.addView(btnReset, bLp);
             btnRow.addView(btnClose, bLp);
@@ -1330,44 +1582,58 @@ public class MainHook implements IXposedHookLoadPackage {
             card.addView(btnRow);
 
             btnReset.setOnClickListener(v -> {
-                rTop.setValue(DEF_TOP_MARGIN);
-                rGap.setValue(DEF_GAP);
-                rBar.setValue(DEF_TOP_BAR);
-                rBot.setValue(DEF_BOTTOM_MARGIN);
-                rIcon.setValue(DEF_ICON_RADIUS);
-                rFrame.setValue(DEF_FRAME_RADIUS);
-                rPad.setValue(DEF_SIDE_PADDING);
-                Toast.makeText(act, "\u0110\u00e3 n\u1ea1p m\u1ee9c m\u1eb7c \u0111\u1ecbnh (b\u1ea5m \u00c1p d\u1ee5ng \u0111\u1ec3 l\u01b0u)", Toast.LENGTH_SHORT).show();
+                if (showingLandscape[0]) {
+                    rLIconX.setValue(DEF_L_ICON_X);
+                    rLIconGap.setValue(DEF_L_ICON_GAP);
+                    rLOtherPad.setValue(DEF_L_OTHER_PAD);
+                    rLTop.setValue(DEF_L_TOP_MARGIN);
+                    rLBot.setValue(DEF_L_BOTTOM_MARGIN);
+                    rLBar.setValue(DEF_L_TOP_BAR);
+                    rLIconR.setValue(DEF_L_ICON_RADIUS);
+                    rLFrameR.setValue(DEF_L_FRAME_RADIUS);
+                    Toast.makeText(act, "\u0110\u00e3 n\u1ea1p m\u1eb7c \u0111\u1ecbnh M\u00e0n ngang (b\u1ea5m \u00c1p d\u1ee5ng \u0111\u1ec3 l\u01b0u)", Toast.LENGTH_SHORT).show();
+                } else {
+                    rPTop.setValue(DEF_TOP_MARGIN);
+                    rPGap.setValue(DEF_GAP);
+                    rPBar.setValue(DEF_TOP_BAR);
+                    rPBot.setValue(DEF_BOTTOM_MARGIN);
+                    rPIcon.setValue(DEF_ICON_RADIUS);
+                    rPFrame.setValue(DEF_FRAME_RADIUS);
+                    rPPad.setValue(DEF_SIDE_PADDING);
+                    Toast.makeText(act, "\u0110\u00e3 n\u1ea1p m\u1eb7c \u0111\u1ecbnh M\u00e0n d\u1ecdc (b\u1ea5m \u00c1p d\u1ee5ng \u0111\u1ec3 l\u01b0u)", Toast.LENGTH_SHORT).show();
+                }
             });
 
             btnClose.setOnClickListener(v -> dialog.dismiss());
 
             btnApply.setOnClickListener(v -> {
-                int vTop = rTop.current;
-                int vGap = rGap.current;
-                int vBar = rBar.current;
-                int vBot = rBot.current;
-                int vIcon = rIcon.current;
-                int vFrame = rFrame.current;
-                int vPad = rPad.current;
-
-                // Gui sang SystemUI de ghi xuong Settings.System (khong can Root hay MT Manager)
                 Intent intent = new Intent(ACTION_UPDATE_CONFIG);
                 intent.setPackage(PKG_SYSTEMUI);
-                intent.putExtra("zb_top_margin", vTop);
-                intent.putExtra("zb_gap", vGap);
-                intent.putExtra("zb_top_bar", vBar);
-                intent.putExtra("zb_bottom_margin", vBot);
-                intent.putExtra("zb_icon_radius", vIcon);
-                intent.putExtra("zb_frame_radius", vFrame);
-                intent.putExtra("zb_side_padding", vPad);
+                // Gui du bo thong so Man doc
+                intent.putExtra("zb_top_margin", rPTop.current);
+                intent.putExtra("zb_gap", rPGap.current);
+                intent.putExtra("zb_top_bar", rPBar.current);
+                intent.putExtra("zb_bottom_margin", rPBot.current);
+                intent.putExtra("zb_icon_radius", rPIcon.current);
+                intent.putExtra("zb_frame_radius", rPFrame.current);
+                intent.putExtra("zb_side_padding", rPPad.current);
+                // Gui du bo thong so Man ngang
+                intent.putExtra("zb_l_icon_x", rLIconX.current);
+                intent.putExtra("zb_l_icon_gap", rLIconGap.current);
+                intent.putExtra("zb_l_other_pad", rLOtherPad.current);
+                intent.putExtra("zb_l_top_margin", rLTop.current);
+                intent.putExtra("zb_l_bottom_margin", rLBot.current);
+                intent.putExtra("zb_l_top_bar", rLBar.current);
+                intent.putExtra("zb_l_icon_radius", rLIconR.current);
+                intent.putExtra("zb_l_frame_radius", rLFrameR.current);
                 act.sendBroadcast(intent);
 
-                // Cap nhat ngay phan topBar trong chinh Zalo Bubble
-                cfgTopBarHeight = vBar;
+                // Cap nhat ngay topBar cua ca 2 che do trong Zalo
+                cfgTopBarHeight = rPBar.current;
+                cfgLandTopBarHeight = rLBar.current;
                 refreshLiveZaloBubble();
 
-                Toast.makeText(act, "\u0110\u00e3 l\u01b0u c\u1ea5u h\u00ecnh! Thu g\u1ecdn & m\u1edf l\u1ea1i bong b\u00f3ng \u0111\u1ec3 \u00e1p \u0111\u1ee7.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(act, "\u0110\u00e3 l\u01b0u c\u1ea5u h\u00ecnh d\u1ecdc & ngang! Thu g\u1ecdn v\u00e0 m\u1edf l\u1ea1i bong b\u00f3ng \u0111\u1ec3 \u00e1p \u0111\u1ee7.", Toast.LENGTH_SHORT).show();
                 dialog.dismiss();
             });
 
@@ -1379,11 +1645,13 @@ public class MainHook implements IXposedHookLoadPackage {
                 DisplayMetrics dm = act.getResources().getDisplayMetrics();
                 int bubbleW = act.getWindow().getDecorView().getWidth();
                 int bubbleH = act.getWindow().getDecorView().getHeight();
-                int maxCardW = dp(act, 420);
                 int availW = (bubbleW > 300) ? Math.min(bubbleW, dm.widthPixels) : dm.widthPixels;
                 int availH = (bubbleH > 300) ? Math.min(bubbleH, dm.heightPixels) : dm.heightPixels;
-                lp.width = Math.min((int) (availW * 0.92f), maxCardW);
-                lp.height = Math.max(dp(act, 260), (int) (availH * 0.86f));
+                int maxCardW = dp(act, startLandscape ? 660 : 420);
+                float widthRatio = startLandscape ? 0.90f : 0.92f;
+                float heightRatio = startLandscape ? 0.90f : 0.86f;
+                lp.width = Math.min((int) (availW * widthRatio), maxCardW);
+                lp.height = Math.max(dp(act, 250), (int) (availH * heightRatio));
                 lp.dimAmount = 0.35f;
                 win.setAttributes(lp);
             }
@@ -1395,12 +1663,46 @@ public class MainHook implements IXposedHookLoadPackage {
         }
     }
 
-    private SliderRow addSliderRow(Context ctx, LinearLayout parent, String label, final int min, final int max, int initial) {
+    private LinearLayout buildSliderPanel(Context ctx, boolean twoColumns, SliderRow[] rows) {
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        if (!twoColumns) {
+            for (SliderRow row : rows) {
+                panel.addView(row.container, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            return panel;
+        }
+
+        int gapPx = dp(ctx, 12);
+        for (int i = 0; i < rows.length; i += 2) {
+            LinearLayout pair = new LinearLayout(ctx);
+            pair.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            pair.addView(rows[i].container, leftLp);
+
+            View spacer = new View(ctx);
+            pair.addView(spacer, new LinearLayout.LayoutParams(gapPx, 1));
+
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i + 1 < rows.length) {
+                pair.addView(rows[i + 1].container, rightLp);
+            } else {
+                pair.addView(new View(ctx), rightLp);
+            }
+            panel.addView(pair, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return panel;
+    }
+
+    private SliderRow createSliderRow(Context ctx, String label, final int min, final int max, int initial) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, dp(ctx, 4), 0, dp(ctx, 6));
+        box.setPadding(0, dp(ctx, 3), 0, dp(ctx, 5));
 
-        // Hang tren: Ten thong so + gia tri px
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -1408,28 +1710,29 @@ public class MainHook implements IXposedHookLoadPackage {
         TextView labelTv = new TextView(ctx);
         labelTv.setText(label);
         labelTv.setTextColor(Color.parseColor("#E5E9F0"));
-        labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        labelTv.setSingleLine(true);
         header.addView(labelTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TextView valueTv = new TextView(ctx);
         valueTv.setTextColor(Color.parseColor("#64B5F6"));
-        valueTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        valueTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         valueTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        valueTv.setPadding(dp(ctx, 6), 0, 0, 0);
         header.addView(valueTv);
         box.addView(header);
 
-        // Hang duoi: Nut (-) | SeekBar | Nut (+)
         LinearLayout ctrl = new LinearLayout(ctx);
         ctrl.setOrientation(LinearLayout.HORIZONTAL);
         ctrl.setGravity(Gravity.CENTER_VERTICAL);
-        ctrl.setPadding(0, dp(ctx, 3), 0, 0);
+        ctrl.setPadding(0, dp(ctx, 2), 0, 0);
 
         TextView minusBtn = makeStepButton(ctx, "-");
         SeekBar sb = new SeekBar(ctx);
         sb.setMax(max - min);
         TextView plusBtn = makeStepButton(ctx, "+");
 
-        final SliderRow row = new SliderRow(min, max, sb, valueTv, initial);
+        final SliderRow row = new SliderRow(min, max, sb, valueTv, box, initial);
 
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -1449,7 +1752,7 @@ public class MainHook implements IXposedHookLoadPackage {
         minusBtn.setOnClickListener(v -> row.setValue(row.current - 1));
         plusBtn.setOnClickListener(v -> row.setValue(row.current + 1));
 
-        int stepSize = dp(ctx, 30);
+        int stepSize = dp(ctx, 28);
         ctrl.addView(minusBtn, new LinearLayout.LayoutParams(stepSize, stepSize));
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         sbLp.setMargins(dp(ctx, 4), 0, dp(ctx, 4), 0);
@@ -1457,15 +1760,31 @@ public class MainHook implements IXposedHookLoadPackage {
         ctrl.addView(plusBtn, new LinearLayout.LayoutParams(stepSize, stepSize));
 
         box.addView(ctrl);
-        parent.addView(box);
         return row;
+    }
+
+    private TextView makeTabButton(Context ctx, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        return tv;
+    }
+
+    private void styleTabButton(Context ctx, TextView tv, boolean active) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(active ? "#2D7FF9" : "#00000000"));
+        bg.setCornerRadius(dp(ctx, 9));
+        tv.setBackground(bg);
+        tv.setTextColor(Color.parseColor(active ? "#FFFFFF" : "#9BA3B0"));
     }
 
     private TextView makeStepButton(Context ctx, String text) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
@@ -1507,18 +1826,19 @@ public class MainHook implements IXposedHookLoadPackage {
 
     // ==================== TIEN ICH XU LY VIEW & CONTEXT ====================
 
-    private void compactBubbleTopPadding(View decor) {
-        if (decor == null || cfgTopBarHeight < 0) return;
+    private void compactBubbleTopPadding(View decor, Activity act) {
+        int topBar = getActiveTopBar(act);
+        if (decor == null || topBar < 0) return;
         try {
             View content = decor.findViewById(android.R.id.content);
             if (!(content instanceof ViewGroup)) return;
             int[] dLoc = new int[2];
             decor.getLocationOnScreen(dLoc);
-            compactTopWalk((ViewGroup) content, dLoc[1], 0);
+            compactTopWalk((ViewGroup) content, dLoc[1], topBar, 0);
         } catch (Throwable ignored) {}
     }
 
-    private void compactTopWalk(ViewGroup parent, int decorLocY, int depth) {
+    private void compactTopWalk(ViewGroup parent, int decorLocY, int topBar, int depth) {
         if (depth > 4) return;
         for (int i = 0; i < parent.getChildCount(); i++) {
             View c = parent.getChildAt(i);
@@ -1542,7 +1862,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     origPad = padT;
                 }
                 if (origPad != null) {
-                    int targetPad = Math.min(origPad, cfgTopBarHeight);
+                    int targetPad = Math.min(origPad, topBar);
                     if (c.getPaddingTop() != targetPad) {
                         c.setPadding(c.getPaddingLeft(), targetPad, c.getPaddingRight(), c.getPaddingBottom());
                     }
@@ -1553,8 +1873,8 @@ public class MainHook implements IXposedHookLoadPackage {
                     if ((resName.contains("status_bar") || resName.contains("statusbar") || resName.contains("caption"))
                             && c.getHeight() >= 60 && c.getHeight() <= 220) {
                         ViewGroup.LayoutParams lp = c.getLayoutParams();
-                        if (lp != null && lp.height != cfgTopBarHeight) {
-                            lp.height = cfgTopBarHeight;
+                        if (lp != null && lp.height != topBar) {
+                            lp.height = topBar;
                             c.setLayoutParams(lp);
                         }
                     }
@@ -1562,7 +1882,7 @@ public class MainHook implements IXposedHookLoadPackage {
             }
 
             if (c instanceof ViewGroup) {
-                compactTopWalk((ViewGroup) c, decorLocY, depth + 1);
+                compactTopWalk((ViewGroup) c, decorLocY, topBar, depth + 1);
             }
         }
     }
