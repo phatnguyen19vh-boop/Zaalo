@@ -67,11 +67,11 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String ACTION_UPDATE_CONFIG = "com.phat.zalobubble.UPDATE_CONFIG";
 
     // Gia tri mac dinh cho nut "Mac dinh"
-    private static final int DEF_TOP_MARGIN = -80;
-    private static final int DEF_GAP = -25;
+    private static final int DEF_TOP_MARGIN = -40;
+    private static final int DEF_GAP = -35;
     private static final int DEF_TOP_BAR = 44;
     private static final int DEF_BOTTOM_MARGIN = 65;
-    private static final int DEF_ICON_RADIUS = 42;
+    private static final int DEF_ICON_RADIUS = 60;
     private static final int DEF_FRAME_RADIUS = 115;
     private static final int DEF_SIDE_PADDING = 16;
 
@@ -116,6 +116,7 @@ public class MainHook implements IXposedHookLoadPackage {
     private static Runnable pendingLongPress = null;
     private static float lpDownX = 0f;
     private static float lpDownY = 0f;
+    private static float lpDownLocalY = 0f;
     private static boolean lpTriggered = false;
 
     private static final Set<String> loggedOnce = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -123,10 +124,10 @@ public class MainHook implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (PKG_SYSTEMUI.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v5.2: Nap thanh cong vao SystemUI (chi ap dung cho Bubble)");
+            XposedBridge.log(TAG + "v5.3: Nap thanh cong vao SystemUI (chi ap dung cho Bubble)");
             hookSystemUI(lpparam.classLoader);
         } else if (PKG_ZALO.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v5.2: Nap thanh cong vao Zalo (ho tro bang chinh nhan giu)");
+            XposedBridge.log(TAG + "v5.3: Nap thanh cong vao Zalo (ho tro bang chinh nhan giu)");
             hookZaloBubble(lpparam.classLoader);
         }
     }
@@ -199,7 +200,7 @@ public class MainHook implements IXposedHookLoadPackage {
                         putKeySafe(cr, "zb_frame_radius", nFrame);
                         putKeySafe(cr, "zb_side_padding", nPad);
 
-                        XposedBridge.log(TAG + "v5.2 SystemUI da luu tu bang chinh: top=" + nTop
+                        XposedBridge.log(TAG + "v5.3 SystemUI da luu tu bang chinh: top=" + nTop
                                 + ", gap=" + nGap + ", topBar=" + nBar + ", bot=" + nBot
                                 + ", iconR=" + nIcon + ", frameR=" + nFrame + ", pad=" + nPad);
                         refreshLiveSystemUIViews();
@@ -214,7 +215,7 @@ public class MainHook implements IXposedHookLoadPackage {
             } else {
                 ctx.registerReceiver(receiver, filter);
             }
-            XposedBridge.log(TAG + "v5.2: Da mo kenh nhan cau hinh truc tiep trong SystemUI");
+            XposedBridge.log(TAG + "v5.3: Da mo kenh nhan cau hinh truc tiep trong SystemUI");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Loi dang ky BroadcastReceiver SystemUI: " + t.getMessage());
         }
@@ -258,7 +259,7 @@ public class MainHook implements IXposedHookLoadPackage {
             cfgSidePadding = nPad;
 
             if (changed) {
-                XposedBridge.log(TAG + "v5.2 Config: top=" + cfgTopMargin + ", gap=" + cfgGap
+                XposedBridge.log(TAG + "v5.3 Config: top=" + cfgTopMargin + ", gap=" + cfgGap
                         + ", topBar=" + cfgTopBarHeight + ", bot=" + cfgBottomMargin
                         + ", iconR=" + (int) cfgIconRadius + ", frameR=" + (int) cfgFrameRadius
                         + ", pad=" + cfgSidePadding);
@@ -888,6 +889,80 @@ public class MainHook implements IXposedHookLoadPackage {
             } catch (Throwable t) {
                 XposedBridge.log(TAG + "Loi hook dispatchApplyWindowInsets Zalo: " + t.getMessage());
             }
+
+            // Bat nhan giu 550ms tren vung thanh tieu de (0..76dp tu mep tren) qua DecorView.dispatchTouchEvent
+            // Hoat dong doc lap voi ten class header cua Zalo va khong bi le thuoc ActionBar
+            try {
+                Method decorTouchMethod = findDeclaredMethodUp(decorCls, "dispatchTouchEvent", MotionEvent.class);
+                if (decorTouchMethod != null) {
+                    XposedBridge.log(TAG + "v5.3: Da hook " + decorTouchMethod.getDeclaringClass().getSimpleName()
+                            + ".dispatchTouchEvent cho vung tieu de");
+                    XposedBridge.hookMethod(decorTouchMethod, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            if (!decorCls.isInstance(p.thisObject)) return;
+                            if (p.args == null || p.args.length == 0 || !(p.args[0] instanceof MotionEvent)) return;
+
+                            final View decor = (View) p.thisObject;
+                            final Activity act = resolveActivityFromDecor(decor);
+                            if (act == null || !isActivityBubble(act)) return;
+
+                            // Chi xu ly cua so chinh cua ZaloBubbleActivity (bo qua Dialog / Popup)
+                            Window win = act.getWindow();
+                            if (win == null || win.peekDecorView() != decor) return;
+
+                            MotionEvent ev = (MotionEvent) p.args[0];
+                            int action = ev.getActionMasked();
+                            int headerZonePx = Math.max(200, cfgTopBarHeight + dp(act, 56));
+
+                            if (action == MotionEvent.ACTION_DOWN) {
+                                cancelLongPress(decor);
+                                lpTriggered = false;
+                                float localY = ev.getY();
+                                if (localY >= 0f && localY <= headerZonePx) {
+                                    lpDownX = ev.getRawX();
+                                    lpDownY = ev.getRawY();
+                                    lpDownLocalY = localY;
+                                    pendingLongPress = new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            pendingLongPress = null;
+                                            if (!decor.isAttachedToWindow() || act.isFinishing() || act.isDestroyed()) return;
+                                            lpTriggered = true;
+                                            XposedBridge.log(TAG + "v5.3: Kich hoat bang chinh (localY="
+                                                    + (int) lpDownLocalY + "px / zone=" + headerZonePx + "px)");
+                                            try {
+                                                decor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                                            } catch (Throwable ignored) {}
+                                            showBubbleConfigDialog(act);
+                                        }
+                                    };
+                                    decor.postDelayed(pendingLongPress, 550L);
+                                }
+                            } else if (action == MotionEvent.ACTION_MOVE) {
+                                if (!lpTriggered && pendingLongPress != null) {
+                                    float dx = ev.getRawX() - lpDownX;
+                                    float dy = ev.getRawY() - lpDownY;
+                                    if (dx * dx + dy * dy > 4096f) { // > 64px (~21dp) chong rung tay
+                                        cancelLongPress(decor);
+                                    }
+                                }
+                            } else if (action == MotionEvent.ACTION_UP) {
+                                cancelLongPress(decor);
+                                if (lpTriggered) {
+                                    lpTriggered = false;
+                                    ev.setAction(MotionEvent.ACTION_CANCEL);
+                                }
+                            } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+                                cancelLongPress(decor);
+                                lpTriggered = false;
+                            }
+                        }
+                    });
+                }
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "Loi hook DecorView.dispatchTouchEvent Zalo: " + t.getMessage());
+            }
         }
 
         // Hook com.zing.zalo.zview.actionbar.ActionBar:
@@ -973,62 +1048,6 @@ public class MainHook implements IXposedHookLoadPackage {
                     }
                 });
 
-                // Bat nhan giu 600ms tren ActionBar cua ZaloBubbleActivity (khong anh huong cham nut goc)
-                Method touchMethod = findDeclaredMethodUp(abCls, "dispatchTouchEvent", MotionEvent.class);
-                if (touchMethod != null) {
-                    XposedBridge.hookMethod(touchMethod, new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam p) {
-                            if (!abCls.isInstance(p.thisObject)) return;
-                            if (p.args == null || p.args.length == 0 || !(p.args[0] instanceof MotionEvent)) return;
-
-                            final View ab = (View) p.thisObject;
-                            final Activity act = resolveActivityFromView(ab);
-                            if (act == null || !isActivityBubble(act)) return;
-
-                            MotionEvent ev = (MotionEvent) p.args[0];
-                            int action = ev.getActionMasked();
-
-                            if (action == MotionEvent.ACTION_DOWN) {
-                                cancelLongPress(ab);
-                                lpDownX = ev.getRawX();
-                                lpDownY = ev.getRawY();
-                                lpTriggered = false;
-                                pendingLongPress = new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        pendingLongPress = null;
-                                        if (!ab.isAttachedToWindow() || act.isFinishing() || act.isDestroyed()) return;
-                                        lpTriggered = true;
-                                        try {
-                                            ab.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                                        } catch (Throwable ignored) {}
-                                        showBubbleConfigDialog(act);
-                                    }
-                                };
-                                ab.postDelayed(pendingLongPress, 600L);
-                            } else if (action == MotionEvent.ACTION_MOVE) {
-                                if (!lpTriggered && pendingLongPress != null) {
-                                    float dx = ev.getRawX() - lpDownX;
-                                    float dy = ev.getRawY() - lpDownY;
-                                    if (dx * dx + dy * dy > 784f) { // > 28px
-                                        cancelLongPress(ab);
-                                    }
-                                }
-                            } else if (action == MotionEvent.ACTION_UP) {
-                                cancelLongPress(ab);
-                                if (lpTriggered) {
-                                    lpTriggered = false;
-                                    // Doi sang ACTION_CANCEL de tha tay ra khong vo tinh mo trang thong tin nhom/nguoi chat
-                                    ev.setAction(MotionEvent.ACTION_CANCEL);
-                                }
-                            } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
-                                cancelLongPress(ab);
-                                lpTriggered = false;
-                            }
-                        }
-                    });
-                }
             }
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Loi hook ActionBar Zalo: " + t.getMessage());
@@ -1104,7 +1123,13 @@ public class MainHook implements IXposedHookLoadPackage {
             int curFrameR = readSysInt(cr, "zb_frame_radius", DEF_FRAME_RADIUS);
             int curPad = readSysInt(cr, "zb_side_padding", DEF_SIDE_PADDING);
 
-            final Dialog dialog = new Dialog(act);
+            Dialog tmpDialog;
+            try {
+                tmpDialog = new Dialog(act, android.R.style.Theme_Material_Dialog_NoActionBar);
+            } catch (Throwable ignored) {
+                tmpDialog = new Dialog(act);
+            }
+            final Dialog dialog = tmpDialog;
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             dialog.setCanceledOnTouchOutside(true);
 
@@ -1120,7 +1145,7 @@ public class MainHook implements IXposedHookLoadPackage {
 
             // Tieu de bang
             TextView titleTv = new TextView(act);
-            titleTv.setText("Tinh ch\u1ec9nh Bong b\u00f3ng Zalo (v5.2)");
+            titleTv.setText("Tinh ch\u1ec9nh Bong b\u00f3ng Zalo (v5.3)");
             titleTv.setTextColor(Color.WHITE);
             titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
             titleTv.setTypeface(Typeface.DEFAULT_BOLD);
