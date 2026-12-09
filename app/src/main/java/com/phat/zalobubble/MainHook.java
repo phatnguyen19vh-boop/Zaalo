@@ -26,6 +26,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
+import android.view.Window;
 import android.view.WindowInsets;
 
 import java.lang.ref.WeakReference;
@@ -48,21 +49,20 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String PKG_ZALO = "com.zing.zalo";
 
     // Thong so doc tu Settings.System (chinh bang script zb_config.sh trong MT Manager)
-    private static volatile int cfgTopMargin = 8;        // zb_top_margin: mep tren icon cach status bar (px)
-    private static volatile int cfgGap = 10;             // zb_gap: khoang ho giua day icon va khung chat (px)
-    private static volatile int cfgBottomMargin = 65;    // zb_bottom_margin: dem day chong cat thanh go chu (px)
-    private static volatile float cfgIconRadius = 42f;   // zb_icon_radius: bo goc 2 o icon phia tren (px)
-    private static volatile float cfgFrameRadius = 115f; // zb_frame_radius: bo goc khung chat (px)
-    private static volatile int cfgTopBarHeight = 32;    // zb_top_bar: chieu cao vung dem phia tren khung chat (px)
-    private static volatile int cfgSidePadding = 16;     // zb_side_padding: le ngang 2 ben khung chat (px)
+    private static volatile int cfgTopMargin = 8;        // zb_top_margin
+    private static volatile int cfgGap = 10;             // zb_gap
+    private static volatile int cfgBottomMargin = 65;    // zb_bottom_margin
+    private static volatile float cfgIconRadius = 42f;   // zb_icon_radius
+    private static volatile float cfgFrameRadius = 115f; // zb_frame_radius
+    private static volatile int cfgTopBarHeight = 32;    // zb_top_bar
+    private static volatile int cfgSidePadding = 16;     // zb_side_padding
 
     private static volatile boolean sysSettingsInit = false;
     private static volatile boolean zaloSettingsInit = false;
     private static volatile int lastBubbleRowHeight = 132;
     private static volatile int lastExpandedY = 260;
 
-    // Co lap chat che: Chi danh dau cac doi tuong thuoc he thong Bubble
-    // Khong bao gio dung vao Freeform, PiP, Chia doi man hinh hay app toan man hinh
+    // Co lap chat che trong SystemUI: Chi ap dung cho doi tuong cua Bubble
     private static final Map<Object, Boolean> bubbleTaskViews =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Object, Boolean> bubbleTaskControllers =
@@ -72,16 +72,19 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final Map<Object, Boolean> bubbleTaskTokens =
             Collections.synchronizedMap(new WeakHashMap<>());
 
+    // Anh xa DecorView -> Activity trong Zalo (fix loi DecorContext khong wrap Activity)
+    private static final Map<View, WeakReference<Activity>> zaloDecorToActivity =
+            Collections.synchronizedMap(new WeakHashMap<>());
     private static volatile WeakReference<View> lastZaloBubbleDecor = new WeakReference<>(null);
     private static final Set<String> loggedOnce = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (PKG_SYSTEMUI.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v4.7: Nap thanh cong vao SystemUI (chi ap dung cho Bubble)");
+            XposedBridge.log(TAG + "v4.8: Nap thanh cong vao SystemUI (chi ap dung cho Bubble)");
             hookSystemUI(lpparam.classLoader);
         } else if (PKG_ZALO.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v4.7: Nap thanh cong vao Zalo");
+            XposedBridge.log(TAG + "v4.8: Nap thanh cong vao Zalo");
             hookZaloBubbleInsets(lpparam.classLoader);
         }
     }
@@ -148,7 +151,7 @@ public class MainHook implements IXposedHookLoadPackage {
             cfgSidePadding = nPad;
 
             if (changed) {
-                XposedBridge.log(TAG + "v4.7 Config: top=" + cfgTopMargin + ", gap=" + cfgGap
+                XposedBridge.log(TAG + "v4.8 Config: top=" + cfgTopMargin + ", gap=" + cfgGap
                         + ", topBar=" + cfgTopBarHeight + ", bot=" + cfgBottomMargin
                         + ", iconR=" + (int) cfgIconRadius + ", frameR=" + (int) cfgFrameRadius);
             }
@@ -205,16 +208,22 @@ public class MainHook implements IXposedHookLoadPackage {
         if (ctrl == null) {
             try { ctrl = XposedHelpers.callMethod(tv, "getController"); } catch (Throwable ignored) {}
         }
+        boolean hasLeash = false;
+        boolean hasToken = false;
         if (ctrl != null) {
             bubbleTaskControllers.put(ctrl, Boolean.TRUE);
-            extractLeashAndToken(ctrl);
+            hasLeash = extractLeash(ctrl);
+            hasToken = extractToken(ctrl);
+        }
+        if (loggedOnce.add("reg_tv:" + (ctrl != null) + ":" + hasLeash + ":" + hasToken)) {
+            XposedBridge.log(TAG + "BubbleTaskView reg: ctrl=" + (ctrl != null)
+                    + " leash=" + hasLeash + " token=" + hasToken);
         }
     }
 
     private boolean isBubbleTaskView(Object tv) {
         if (tv == null) return false;
         if (bubbleTaskViews.containsKey(tv)) return true;
-        // Kiem tra du phong: TaskView co nam ben trong BubbleExpandedView khong
         if (tv instanceof View) {
             ViewParent p = ((View) tv).getParent();
             int depth = 0;
@@ -229,23 +238,31 @@ public class MainHook implements IXposedHookLoadPackage {
         return false;
     }
 
-    private void extractLeashAndToken(Object ctrl) {
-        if (ctrl == null) return;
+    private boolean extractLeash(Object ctrl) {
+        if (ctrl == null) return false;
+        boolean ok = false;
         try {
             Object leash = XposedHelpers.getObjectField(ctrl, "mTaskLeash");
-            if (leash != null) bubbleSurfaceControls.put(leash, Boolean.TRUE);
+            if (leash != null) { bubbleSurfaceControls.put(leash, Boolean.TRUE); ok = true; }
         } catch (Throwable ignored) {}
+        return ok;
+    }
+
+    private boolean extractToken(Object ctrl) {
+        if (ctrl == null) return false;
+        boolean ok = false;
         try {
             Object token = XposedHelpers.getObjectField(ctrl, "mTaskToken");
-            if (token != null) bubbleTaskTokens.put(token, Boolean.TRUE);
+            if (token != null) { bubbleTaskTokens.put(token, Boolean.TRUE); ok = true; }
         } catch (Throwable ignored) {}
         try {
             Object taskInfo = XposedHelpers.getObjectField(ctrl, "mTaskInfo");
             if (taskInfo != null) {
                 Object token = XposedHelpers.getObjectField(taskInfo, "token");
-                if (token != null) bubbleTaskTokens.put(token, Boolean.TRUE);
+                if (token != null) { bubbleTaskTokens.put(token, Boolean.TRUE); ok = true; }
             }
         } catch (Throwable ignored) {}
+        return ok;
     }
 
     private int computeTargetIconTop() {
@@ -259,7 +276,6 @@ public class MainHook implements IXposedHookLoadPackage {
     // ==================== HOOK SYSTEMUI (CHI BUBBLE) ====================
 
     private void hookSystemUI(ClassLoader cl) {
-        // 1. BubblePositioner: Chi dieu khien vi tri & kich thuoc bong bong
         try {
             Class<?> posCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubblePositioner", cl);
             if (posCls != null) {
@@ -313,7 +329,6 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi Positioner: " + t.getMessage());
         }
 
-        // 2. BubbleStackView: Can chinh hang icon bong bong phia tren
         try {
             Class<?> stackCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubbleStackView", cl);
             if (stackCls != null) {
@@ -335,7 +350,6 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi StackView: " + t.getMessage());
         }
 
-        // 3. BadgedImageView: Bo tron icon trong hang bong bong
         try {
             Class<?> iconCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BadgedImageView", cl);
             if (iconCls != null) {
@@ -389,7 +403,6 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi BadgedIcon: " + t.getMessage());
         }
 
-        // 4. BubbleExpandedView: Dang ky TaskView/Leash/Token rieng cua Bubble & ap bo goc
         try {
             Class<?> expCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubbleExpandedView", cl);
             if (expCls != null) {
@@ -418,7 +431,6 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi ExpandedView: " + t.getMessage());
         }
 
-        // 5. Cac lop dung chung (TaskView, SurfaceControl, WCT): CHI chay cho doi tuong da dang ky tu Bubble
         hookIsolatedBubbleTaskSurface(cl);
     }
 
@@ -464,7 +476,8 @@ public class MainHook implements IXposedHookLoadPackage {
                     @Override
                     protected void afterHookedMethod(MethodHookParam p) {
                         if (bubbleTaskControllers.containsKey(p.thisObject)) {
-                            extractLeashAndToken(p.thisObject);
+                            extractLeash(p.thisObject);
+                            extractToken(p.thisObject);
                             if (p.args != null && p.args.length >= 2) {
                                 if (p.args[0] != null) {
                                     try {
@@ -635,9 +648,45 @@ public class MainHook implements IXposedHookLoadPackage {
         setRoundOutline(root, r);
     }
 
-    // ==================== HOOK ZALO (CHI KHI MO DANG BONG BONG) ====================
+    // ==================== HOOK ZALO (FIX DECORCONTEXT -> ACTIVITY) ====================
 
     private void hookZaloBubbleInsets(ClassLoader cl) {
+        // 1. Gan DecorView -> Activity truc tiep tu vong doi Activity (tranh loi DecorContext)
+        try {
+            XC_MethodHook actTrackHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.thisObject instanceof Activity) {
+                        Activity act = (Activity) p.thisObject;
+                        Window w = act.getWindow();
+                        if (w != null) {
+                            View decor = w.peekDecorView();
+                            if (decor == null) {
+                                try { decor = w.getDecorView(); } catch (Throwable ignored) {}
+                            }
+                            if (decor != null) {
+                                zaloDecorToActivity.put(decor, new WeakReference<>(act));
+                            }
+                        }
+                        boolean isBubble = isActivityBubble(act);
+                        boolean isMulti = act.isInMultiWindowMode();
+                        if (isBubble || isMulti) {
+                            ensureZaloSettings(act);
+                            if (loggedOnce.add("zact:" + act.getClass().getSimpleName() + ":" + isBubble + ":" + isMulti)) {
+                                XposedBridge.log(TAG + "Zalo Activity [" + act.getClass().getSimpleName()
+                                        + "] bubble=" + isBubble + " multi=" + isMulti);
+                            }
+                        }
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(Activity.class, "onAttachedToWindow", actTrackHook);
+            XposedBridge.hookAllMethods(Activity.class, "onResume", actTrackHook);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Loi track Activity Zalo: " + t.getMessage());
+        }
+
+        // 2. Hook DecorView.dispatchApplyWindowInsets: Lay dung Activity qua map hoac mWindow
         try {
             Class<?> decorCls = XposedHelpers.findClassIfExists("com.android.internal.policy.DecorView", cl);
             if (decorCls != null) {
@@ -649,7 +698,7 @@ public class MainHook implements IXposedHookLoadPackage {
                             return;
                         }
                         View decor = (View) p.thisObject;
-                        Activity act = unwrapActivity(decor.getContext());
+                        Activity act = resolveActivityFromDecor(decor);
                         if (act == null) return;
 
                         boolean isBubble = isActivityBubble(act);
@@ -658,19 +707,23 @@ public class MainHook implements IXposedHookLoadPackage {
 
                         Insets sb = in.getInsets(WindowInsets.Type.statusBars());
                         Insets cap = in.getInsets(WindowInsets.Type.captionBar());
+                        @SuppressWarnings("deprecation")
+                        int sysTop = in.getSystemWindowInsetTop();
 
                         if (isBubble || isMulti) {
                             ensureZaloSettings(act);
                             String key = "zalo_in:" + act.getClass().getSimpleName()
-                                    + ":" + isBubble + ":" + sb.top + ":" + cap.top;
+                                    + ":" + isBubble + ":" + isMulti
+                                    + ":" + sb.top + ":" + cap.top + ":" + sysTop;
                             if (loggedOnce.add(key)) {
                                 XposedBridge.log(TAG + "Zalo Insets [" + act.getClass().getSimpleName()
                                         + "] bubble=" + isBubble + " multi=" + isMulti
-                                        + " sbTop=" + sb.top + " capTop=" + cap.top + " -> target=" + cfgTopBarHeight);
+                                        + " sbTop=" + sb.top + " capTop=" + cap.top
+                                        + " sysTop=" + sysTop + " -> target=" + cfgTopBarHeight);
                             }
                         }
 
-                        // Chi ep khi dung la Bubble, giu nguyen Zalo toan man hinh va cua so noi
+                        // Chi ep khi dung la Bubble (giu nguyen Zalo toan man hinh & cua so noi thuong)
                         if (!isBubble || cfgTopBarHeight < 0) return;
 
                         lastZaloBubbleDecor = new WeakReference<>(decor);
@@ -680,7 +733,8 @@ public class MainHook implements IXposedHookLoadPackage {
                         Insets gest = in.getInsets(WindowInsets.Type.mandatorySystemGestures());
 
                         if (sb.top > cfgTopBarHeight || cap.top > cfgTopBarHeight
-                                || sbIgn.top > cfgTopBarHeight || capIgn.top > cfgTopBarHeight) {
+                                || sbIgn.top > cfgTopBarHeight || capIgn.top > cfgTopBarHeight
+                                || sysTop > cfgTopBarHeight) {
                             WindowInsets.Builder b = new WindowInsets.Builder(in);
                             b.setInsets(WindowInsets.Type.statusBars(), clampTop(sb, cfgTopBarHeight));
                             b.setInsets(WindowInsets.Type.captionBar(), clampTop(cap, cfgTopBarHeight));
@@ -689,6 +743,9 @@ public class MainHook implements IXposedHookLoadPackage {
                             b.setInsets(WindowInsets.Type.tappableElement(), clampTop(tap, cfgTopBarHeight));
                             b.setInsets(WindowInsets.Type.mandatorySystemGestures(), clampTop(gest, cfgTopBarHeight));
                             p.args[0] = b.build();
+                            if (loggedOnce.add("zalo_clamp:" + act.getClass().getSimpleName() + ":" + cfgTopBarHeight)) {
+                                XposedBridge.log(TAG + "Da ep mong top inset Zalo Bubble xuong " + cfgTopBarHeight + "px");
+                            }
                         }
                     }
                 });
@@ -697,6 +754,7 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi hook DecorView Zalo: " + t.getMessage());
         }
 
+        // 3. DecorCaptionView trong Zalo Bubble
         try {
             Class<?> capCls = XposedHelpers.findClassIfExists("com.android.internal.policy.DecorCaptionView", cl);
             if (capCls != null) {
@@ -705,7 +763,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     protected void afterHookedMethod(MethodHookParam p) {
                         if (p.thisObject instanceof View) {
                             View v = (View) p.thisObject;
-                            Activity act = unwrapActivity(v.getContext());
+                            Activity act = resolveActivityFromDecor(v.getRootView());
                             if (act == null || !isActivityBubble(act)) return;
                             ensureZaloSettings(act);
                             if (cfgTopBarHeight >= 0 && v.getMeasuredHeight() > cfgTopBarHeight) {
@@ -716,6 +774,28 @@ public class MainHook implements IXposedHookLoadPackage {
                 });
             }
         } catch (Throwable ignored) {}
+    }
+
+    private Activity resolveActivityFromDecor(View decor) {
+        if (decor == null) return null;
+        WeakReference<Activity> ref = zaloDecorToActivity.get(decor);
+        if (ref != null) {
+            Activity a = ref.get();
+            if (a != null) return a;
+        }
+        // Du phong 1: Lay Window.getContext() tu truong mWindow cua DecorView
+        try {
+            Object wObj = XposedHelpers.getObjectField(decor, "mWindow");
+            if (wObj instanceof Window) {
+                Activity a = unwrapActivity(((Window) wObj).getContext());
+                if (a != null) {
+                    zaloDecorToActivity.put(decor, new WeakReference<>(a));
+                    return a;
+                }
+            }
+        } catch (Throwable ignored) {}
+        // Du phong 2: Thu unwrap truc tiep context
+        return unwrapActivity(decor.getContext());
     }
 
     private Insets clampTop(Insets ins, int maxTop) {
