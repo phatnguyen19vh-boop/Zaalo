@@ -1,18 +1,24 @@
 package com.phat.zalobubble;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Outline;
 import android.graphics.Path;
 import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -22,12 +28,22 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
@@ -48,15 +64,25 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String TAG = "[ZaloBubbleMod] ";
     private static final String PKG_SYSTEMUI = "com.android.systemui";
     private static final String PKG_ZALO = "com.zing.zalo";
+    private static final String ACTION_UPDATE_CONFIG = "com.phat.zalobubble.UPDATE_CONFIG";
 
-    // Thong so doc tu Settings.System (chinh bang zb_config.sh trong MT Manager)
-    private static volatile int cfgTopMargin = 8;        // zb_top_margin: mep tren icon cach status bar (px, cho phep am)
-    private static volatile int cfgGap = 10;             // zb_gap: khoang ho giua day icon va khung chat (px)
-    private static volatile int cfgBottomMargin = 75;    // zb_bottom_margin: dem day chong cat thanh go chu (px)
-    private static volatile float cfgIconRadius = 44f;   // zb_icon_radius: bo goc 2 o icon phia tren (px)
-    private static volatile float cfgFrameRadius = 110f; // zb_frame_radius: bo goc khung chat (px, tang giam tu do)
-    private static volatile int cfgTopBarHeight = 32;    // zb_top_bar: chieu cao vung xam phia tren tieu de chat (px)
-    private static volatile int cfgSidePadding = 16;     // zb_side_padding: le ngang 2 ben khung chat (px)
+    // Gia tri mac dinh cho nut "Mac dinh"
+    private static final int DEF_TOP_MARGIN = -80;
+    private static final int DEF_GAP = -25;
+    private static final int DEF_TOP_BAR = 44;
+    private static final int DEF_BOTTOM_MARGIN = 65;
+    private static final int DEF_ICON_RADIUS = 42;
+    private static final int DEF_FRAME_RADIUS = 115;
+    private static final int DEF_SIDE_PADDING = 16;
+
+    // Thong so doc tu Settings.System (chinh truc tiep bang nhan giu thanh tieu de hoac zb_config.sh)
+    private static volatile int cfgTopMargin = DEF_TOP_MARGIN;
+    private static volatile int cfgGap = DEF_GAP;
+    private static volatile int cfgBottomMargin = DEF_BOTTOM_MARGIN;
+    private static volatile float cfgIconRadius = DEF_ICON_RADIUS;
+    private static volatile float cfgFrameRadius = DEF_FRAME_RADIUS;
+    private static volatile int cfgTopBarHeight = DEF_TOP_BAR;
+    private static volatile int cfgSidePadding = DEF_SIDE_PADDING;
 
     private static volatile boolean sysSettingsInit = false;
     private static volatile boolean zaloSettingsInit = false;
@@ -84,25 +110,32 @@ public class MainHook implements IXposedHookLoadPackage {
             Collections.synchronizedMap(new WeakHashMap<>());
     private static volatile WeakReference<View> lastZaloBubbleDecor = new WeakReference<>(null);
     private static volatile WeakReference<View> lastZaloActionBar = new WeakReference<>(null);
+    private static volatile WeakReference<Dialog> activeConfigDialogRef = new WeakReference<>(null);
+
+    // Trang thai nhan giu thanh tieu de (chay tren UI thread cua Zalo)
+    private static Runnable pendingLongPress = null;
+    private static float lpDownX = 0f;
+    private static float lpDownY = 0f;
+    private static boolean lpTriggered = false;
 
     private static final Set<String> loggedOnce = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (PKG_SYSTEMUI.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v5.1: Nap thanh cong vao SystemUI (chi ap dung cho Bubble)");
+            XposedBridge.log(TAG + "v5.2: Nap thanh cong vao SystemUI (chi ap dung cho Bubble)");
             hookSystemUI(lpparam.classLoader);
         } else if (PKG_ZALO.equals(lpparam.packageName)) {
-            XposedBridge.log(TAG + "v5.1: Nap thanh cong vao Zalo");
+            XposedBridge.log(TAG + "v5.2: Nap thanh cong vao Zalo (ho tro bang chinh nhan giu)");
             hookZaloBubble(lpparam.classLoader);
         }
     }
 
-    // ==================== DOC THONG SO TU SETTINGS.SYSTEM ====================
+    // ==================== DOC & GHI THONG SO TRONG SYSTEMUI ====================
 
     private void ensureSystemSettings(Context rawCtx) {
         if (rawCtx == null || sysSettingsInit) return;
-        Context ctx = rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx;
+        final Context ctx = rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx;
         synchronized (MainHook.class) {
             if (sysSettingsInit) return;
             sysSettingsInit = true;
@@ -126,9 +159,64 @@ public class MainHook implements IXposedHookLoadPackage {
                                 }
                             }
                         });
+
+                registerConfigReceiverInSystemUI(ctx, cr);
             } catch (Throwable t) {
                 XposedBridge.log(TAG + "Loi Settings SystemUI: " + t.getMessage());
             }
+        }
+    }
+
+    private void registerConfigReceiverInSystemUI(Context ctx, final ContentResolver cr) {
+        try {
+            IntentFilter filter = new IntentFilter(ACTION_UPDATE_CONFIG);
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || !ACTION_UPDATE_CONFIG.equals(intent.getAction())) return;
+                    try {
+                        int nTop = clampInt(intent.getIntExtra("zb_top_margin", cfgTopMargin), -180, 150);
+                        int nGap = clampInt(intent.getIntExtra("zb_gap", cfgGap), -120, 150);
+                        int nBar = clampInt(intent.getIntExtra("zb_top_bar", cfgTopBarHeight), 0, 150);
+                        int nBot = clampInt(intent.getIntExtra("zb_bottom_margin", cfgBottomMargin), 0, 260);
+                        int nIcon = clampInt(intent.getIntExtra("zb_icon_radius", (int) cfgIconRadius), 0, 120);
+                        int nFrame = clampInt(intent.getIntExtra("zb_frame_radius", (int) cfgFrameRadius), 0, 200);
+                        int nPad = clampInt(intent.getIntExtra("zb_side_padding", cfgSidePadding), 0, 100);
+
+                        cfgTopMargin = nTop;
+                        cfgGap = nGap;
+                        cfgTopBarHeight = nBar;
+                        cfgBottomMargin = nBot;
+                        cfgIconRadius = nIcon;
+                        cfgFrameRadius = nFrame;
+                        cfgSidePadding = nPad;
+
+                        putKeySafe(cr, "zb_top_margin", nTop);
+                        putKeySafe(cr, "zb_gap", nGap);
+                        putKeySafe(cr, "zb_top_bar", nBar);
+                        putKeySafe(cr, "zb_bottom_margin", nBot);
+                        putKeySafe(cr, "zb_icon_radius", nIcon);
+                        putKeySafe(cr, "zb_frame_radius", nFrame);
+                        putKeySafe(cr, "zb_side_padding", nPad);
+
+                        XposedBridge.log(TAG + "v5.2 SystemUI da luu tu bang chinh: top=" + nTop
+                                + ", gap=" + nGap + ", topBar=" + nBar + ", bot=" + nBot
+                                + ", iconR=" + nIcon + ", frameR=" + nFrame + ", pad=" + nPad);
+                        refreshLiveSystemUIViews();
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "Loi nhan broadcast cau hinh: " + t.getMessage());
+                    }
+                }
+            };
+            // Dung co 2 (Context.RECEIVER_EXPORTED) de tuong thich Android 13-17 ma khong phu thuoc compileSdk
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(receiver, filter, 2);
+            } else {
+                ctx.registerReceiver(receiver, filter);
+            }
+            XposedBridge.log(TAG + "v5.2: Da mo kenh nhan cau hinh truc tiep trong SystemUI");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Loi dang ky BroadcastReceiver SystemUI: " + t.getMessage());
         }
     }
 
@@ -136,6 +224,14 @@ public class MainHook implements IXposedHookLoadPackage {
         try {
             if (Settings.System.getString(cr, k) == null) Settings.System.putInt(cr, k, def);
         } catch (Throwable ignored) {}
+    }
+
+    private void putKeySafe(ContentResolver cr, String k, int val) {
+        try {
+            Settings.System.putInt(cr, k, val);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Loi ghi Settings.System [" + k + "]: " + t.getMessage());
+        }
     }
 
     private boolean readAllKeys(ContentResolver cr, boolean forceLog) {
@@ -162,7 +258,7 @@ public class MainHook implements IXposedHookLoadPackage {
             cfgSidePadding = nPad;
 
             if (changed) {
-                XposedBridge.log(TAG + "v5.1 Config: top=" + cfgTopMargin + ", gap=" + cfgGap
+                XposedBridge.log(TAG + "v5.2 Config: top=" + cfgTopMargin + ", gap=" + cfgGap
                         + ", topBar=" + cfgTopBarHeight + ", bot=" + cfgBottomMargin
                         + ", iconR=" + (int) cfgIconRadius + ", frameR=" + (int) cfgFrameRadius
                         + ", pad=" + cfgSidePadding);
@@ -179,6 +275,7 @@ public class MainHook implements IXposedHookLoadPackage {
             if (stackObj instanceof View) {
                 ((View) stackObj).post(() -> {
                     styleStack(stackObj);
+                    try { XposedHelpers.callMethod(stackObj, "updateExpandedView"); } catch (Throwable ignored) {}
                     ((View) stackObj).requestLayout();
                 });
             }
@@ -367,7 +464,7 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + "Loi Positioner: " + t.getMessage());
         }
 
-        // 2. BubbleStackView: Bo tron icon & giu translationY=0 cho mBubbleContainer (tranh cong don 2 lan)
+        // 2. BubbleStackView: Bo tron icon & giu translationY=0 cho mBubbleContainer
         try {
             Class<?> stackCls = XposedHelpers.findClassIfExists("com.android.wm.shell.bubbles.BubbleStackView", cl);
             if (stackCls != null) {
@@ -616,8 +713,6 @@ public class MainHook implements IXposedHookLoadPackage {
             Object cont = XposedHelpers.getObjectField(stackObj, "mBubbleContainer");
             if (cont instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) cont;
-                // Fix v5.1: getExpandedBubbleXY() da dat truc tiep translationY cho tung icon con,
-                // nen khong dich chuyen them mBubbleContainer de tranh cong don 2 lan lam icon de len khung chat
                 if (vg.getTranslationY() != 0f) {
                     vg.setTranslationY(0f);
                 }
@@ -795,9 +890,11 @@ public class MainHook implements IXposedHookLoadPackage {
             }
         }
 
-        // Hook com.zing.zalo.zview.actionbar.ActionBar (nen khoang dem phia tren trong ZaloBubbleActivity)
+        // Hook com.zing.zalo.zview.actionbar.ActionBar:
+        // (1) Nen khoang dem phia tren trong ZaloBubbleActivity
+        // (2) Bat thao tac nhan giu 0.6s tren thanh tieu de de mo bang tinh chinh thanh truot
         try {
-            Class<?> abCls = XposedHelpers.findClassIfExists("com.zing.zalo.zview.actionbar.ActionBar", cl);
+            final Class<?> abCls = XposedHelpers.findClassIfExists("com.zing.zalo.zview.actionbar.ActionBar", cl);
             if (abCls != null) {
                 XposedBridge.hookAllMethods(abCls, "onMeasure", new XC_MethodHook() {
                     @Override
@@ -864,7 +961,7 @@ public class MainHook implements IXposedHookLoadPackage {
 
                         int targetTop = Math.min(storedOrig, cfgTopBarHeight);
                         int shiftUp = minChildTop - targetTop;
-                        if (shiftUp > 0) {
+                        if (shiftUp != 0) {
                             for (int i = 0; i < ab.getChildCount(); i++) {
                                 View c = ab.getChildAt(i);
                                 if (c == null || c.getVisibility() != View.VISIBLE) continue;
@@ -875,6 +972,63 @@ public class MainHook implements IXposedHookLoadPackage {
                         }
                     }
                 });
+
+                // Bat nhan giu 600ms tren ActionBar cua ZaloBubbleActivity (khong anh huong cham nut goc)
+                Method touchMethod = findDeclaredMethodUp(abCls, "dispatchTouchEvent", MotionEvent.class);
+                if (touchMethod != null) {
+                    XposedBridge.hookMethod(touchMethod, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            if (!abCls.isInstance(p.thisObject)) return;
+                            if (p.args == null || p.args.length == 0 || !(p.args[0] instanceof MotionEvent)) return;
+
+                            final View ab = (View) p.thisObject;
+                            final Activity act = resolveActivityFromView(ab);
+                            if (act == null || !isActivityBubble(act)) return;
+
+                            MotionEvent ev = (MotionEvent) p.args[0];
+                            int action = ev.getActionMasked();
+
+                            if (action == MotionEvent.ACTION_DOWN) {
+                                cancelLongPress(ab);
+                                lpDownX = ev.getRawX();
+                                lpDownY = ev.getRawY();
+                                lpTriggered = false;
+                                pendingLongPress = new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        pendingLongPress = null;
+                                        if (!ab.isAttachedToWindow() || act.isFinishing() || act.isDestroyed()) return;
+                                        lpTriggered = true;
+                                        try {
+                                            ab.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                                        } catch (Throwable ignored) {}
+                                        showBubbleConfigDialog(act);
+                                    }
+                                };
+                                ab.postDelayed(pendingLongPress, 600L);
+                            } else if (action == MotionEvent.ACTION_MOVE) {
+                                if (!lpTriggered && pendingLongPress != null) {
+                                    float dx = ev.getRawX() - lpDownX;
+                                    float dy = ev.getRawY() - lpDownY;
+                                    if (dx * dx + dy * dy > 784f) { // > 28px
+                                        cancelLongPress(ab);
+                                    }
+                                }
+                            } else if (action == MotionEvent.ACTION_UP) {
+                                cancelLongPress(ab);
+                                if (lpTriggered) {
+                                    lpTriggered = false;
+                                    // Doi sang ACTION_CANCEL de tha tay ra khong vo tinh mo trang thong tin nhom/nguoi chat
+                                    ev.setAction(MotionEvent.ACTION_CANCEL);
+                                }
+                            } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+                                cancelLongPress(ab);
+                                lpTriggered = false;
+                            }
+                        }
+                    });
+                }
             }
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Loi hook ActionBar Zalo: " + t.getMessage());
@@ -900,6 +1054,296 @@ public class MainHook implements IXposedHookLoadPackage {
             }
         } catch (Throwable ignored) {}
     }
+
+    private void cancelLongPress(View v) {
+        if (pendingLongPress != null && v != null) {
+            v.removeCallbacks(pendingLongPress);
+        }
+        pendingLongPress = null;
+    }
+
+    // ==================== BANG CHINH THANH TRUOT NGAY TREN BONG BONG ZALO ====================
+
+    private static class SliderRow {
+        final int min;
+        final int max;
+        final SeekBar seekBar;
+        final TextView valueTv;
+        int current;
+
+        SliderRow(int min, int max, SeekBar seekBar, TextView valueTv, int initial) {
+            this.min = min;
+            this.max = max;
+            this.seekBar = seekBar;
+            this.valueTv = valueTv;
+            setValue(initial);
+        }
+
+        void setValue(int v) {
+            int clamped = Math.max(min, Math.min(max, v));
+            this.current = clamped;
+            if (seekBar.getProgress() != clamped - min) {
+                seekBar.setProgress(clamped - min);
+            }
+            valueTv.setText(clamped + " px");
+        }
+    }
+
+    private void showBubbleConfigDialog(final Activity act) {
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
+        try {
+            Dialog prev = activeConfigDialogRef.get();
+            if (prev != null && prev.isShowing()) return;
+
+            final ContentResolver cr = act.getContentResolver();
+            int curTop = readSysInt(cr, "zb_top_margin", DEF_TOP_MARGIN);
+            int curGap = readSysInt(cr, "zb_gap", DEF_GAP);
+            int curBar = readSysInt(cr, "zb_top_bar", DEF_TOP_BAR);
+            int curBot = readSysInt(cr, "zb_bottom_margin", DEF_BOTTOM_MARGIN);
+            int curIconR = readSysInt(cr, "zb_icon_radius", DEF_ICON_RADIUS);
+            int curFrameR = readSysInt(cr, "zb_frame_radius", DEF_FRAME_RADIUS);
+            int curPad = readSysInt(cr, "zb_side_padding", DEF_SIDE_PADDING);
+
+            final Dialog dialog = new Dialog(act);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setCanceledOnTouchOutside(true);
+
+            LinearLayout card = new LinearLayout(act);
+            card.setOrientation(LinearLayout.VERTICAL);
+            int p14 = dp(act, 14);
+            card.setPadding(p14, p14, p14, p14);
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.parseColor("#EE1C1E22"));
+            cardBg.setCornerRadius(dp(act, 18));
+            cardBg.setStroke(dp(act, 1), Color.parseColor("#33FFFFFF"));
+            card.setBackground(cardBg);
+
+            // Tieu de bang
+            TextView titleTv = new TextView(act);
+            titleTv.setText("Tinh ch\u1ec9nh Bong b\u00f3ng Zalo (v5.2)");
+            titleTv.setTextColor(Color.WHITE);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(titleTv);
+
+            TextView subTv = new TextView(act);
+            subTv.setText("K\u00e9o thanh tr\u01b0\u1ee3t ho\u1eb7c b\u1ea5m - / + t\u1eebng pixel");
+            subTv.setTextColor(Color.parseColor("#9BA3B0"));
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            subTv.setPadding(0, dp(act, 2), 0, dp(act, 10));
+            card.addView(subTv);
+
+            // Vung cuon chua 7 thanh truot
+            ScrollView scroll = new ScrollView(act);
+            scroll.setVerticalScrollBarEnabled(true);
+            LinearLayout list = new LinearLayout(act);
+            list.setOrientation(LinearLayout.VERTICAL);
+            scroll.addView(list, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            final SliderRow rTop = addSliderRow(act, list, "V\u1ecb tr\u00ed h\u00e0ng icon (TOP_MARGIN)", -150, 100, curTop);
+            final SliderRow rGap = addSliderRow(act, list, "Kho\u1ea3ng h\u1edf icon \u2194 khung (GAP)", -100, 100, curGap);
+            final SliderRow rBar = addSliderRow(act, list, "\u0110\u1ec7m tr\u00ean ti\u00eau \u0111\u1ec1 / d\u1ea5u \u2022\u2022\u2022 (TOP_BAR)", 0, 120, curBar);
+            final SliderRow rBot = addSliderRow(act, list, "\u0110\u1ec7m \u0111\u00e1y ch\u1ed1ng c\u1eaft \u00f4 nh\u1eadp (BOTTOM)", 0, 200, curBot);
+            final SliderRow rIcon = addSliderRow(act, list, "Bo g\u00f3c 2 \u00f4 icon tr\u00ean (ICON_RADIUS)", 0, 100, curIconR);
+            final SliderRow rFrame = addSliderRow(act, list, "Bo g\u00f3c khung chat (FRAME_RADIUS)", 0, 180, curFrameR);
+            final SliderRow rPad = addSliderRow(act, list, "L\u1ec1 ngang 2 b\u00ean khung (SIDE_PADDING)", 0, 80, curPad);
+
+            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            card.addView(scroll, scrollLp);
+
+            // Hang nut bam: Mac dinh | Dong | Ap dung
+            LinearLayout btnRow = new LinearLayout(act);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setGravity(Gravity.CENTER_VERTICAL);
+            btnRow.setPadding(0, dp(act, 10), 0, 0);
+
+            TextView btnReset = makeDialogButton(act, "M\u1eb7c \u0111\u1ecbnh", "#2C3038", "#D8DEE9");
+            TextView btnClose = makeDialogButton(act, "\u0110\u00f3ng", "#2C3038", "#D8DEE9");
+            TextView btnApply = makeDialogButton(act, "\u00c1p d\u1ee5ng", "#2D7FF9", "#FFFFFF");
+
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, dp(act, 38), 1f);
+            bLp.setMargins(dp(act, 3), 0, dp(act, 3), 0);
+            btnRow.addView(btnReset, bLp);
+            btnRow.addView(btnClose, bLp);
+            btnRow.addView(btnApply, bLp);
+            card.addView(btnRow);
+
+            btnReset.setOnClickListener(v -> {
+                rTop.setValue(DEF_TOP_MARGIN);
+                rGap.setValue(DEF_GAP);
+                rBar.setValue(DEF_TOP_BAR);
+                rBot.setValue(DEF_BOTTOM_MARGIN);
+                rIcon.setValue(DEF_ICON_RADIUS);
+                rFrame.setValue(DEF_FRAME_RADIUS);
+                rPad.setValue(DEF_SIDE_PADDING);
+                Toast.makeText(act, "\u0110\u00e3 n\u1ea1p m\u1ee9c m\u1eb7c \u0111\u1ecbnh (b\u1ea5m \u00c1p d\u1ee5ng \u0111\u1ec3 l\u01b0u)", Toast.LENGTH_SHORT).show();
+            });
+
+            btnClose.setOnClickListener(v -> dialog.dismiss());
+
+            btnApply.setOnClickListener(v -> {
+                int vTop = rTop.current;
+                int vGap = rGap.current;
+                int vBar = rBar.current;
+                int vBot = rBot.current;
+                int vIcon = rIcon.current;
+                int vFrame = rFrame.current;
+                int vPad = rPad.current;
+
+                // Gui sang SystemUI de ghi xuong Settings.System (khong can Root hay MT Manager)
+                Intent intent = new Intent(ACTION_UPDATE_CONFIG);
+                intent.setPackage(PKG_SYSTEMUI);
+                intent.putExtra("zb_top_margin", vTop);
+                intent.putExtra("zb_gap", vGap);
+                intent.putExtra("zb_top_bar", vBar);
+                intent.putExtra("zb_bottom_margin", vBot);
+                intent.putExtra("zb_icon_radius", vIcon);
+                intent.putExtra("zb_frame_radius", vFrame);
+                intent.putExtra("zb_side_padding", vPad);
+                act.sendBroadcast(intent);
+
+                // Cap nhat ngay phan topBar trong chinh Zalo Bubble
+                cfgTopBarHeight = vBar;
+                refreshLiveZaloBubble();
+
+                Toast.makeText(act, "\u0110\u00e3 l\u01b0u c\u1ea5u h\u00ecnh! Thu g\u1ecdn & m\u1edf l\u1ea1i bong b\u00f3ng \u0111\u1ec3 \u00e1p \u0111\u1ee7.", Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+            });
+
+            dialog.setContentView(card);
+            Window win = dialog.getWindow();
+            if (win != null) {
+                win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                WindowManager.LayoutParams lp = win.getAttributes();
+                int bubbleW = act.getWindow().getDecorView().getWidth();
+                int bubbleH = act.getWindow().getDecorView().getHeight();
+                lp.width = (bubbleW > 300) ? (int) (bubbleW * 0.92f) : WindowManager.LayoutParams.MATCH_PARENT;
+                int maxDialogH = (bubbleH > 400) ? (int) (bubbleH * 0.84f) : WindowManager.LayoutParams.WRAP_CONTENT;
+                lp.height = maxDialogH;
+                lp.dimAmount = 0.35f;
+                win.setAttributes(lp);
+            }
+
+            activeConfigDialogRef = new WeakReference<>(dialog);
+            dialog.show();
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Loi mo bang chinh Zalo Bubble: " + t.getMessage());
+        }
+    }
+
+    private SliderRow addSliderRow(Context ctx, LinearLayout parent, String label, final int min, final int max, int initial) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(ctx, 4), 0, dp(ctx, 6));
+
+        // Hang tren: Ten thong so + gia tri px
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView labelTv = new TextView(ctx);
+        labelTv.setText(label);
+        labelTv.setTextColor(Color.parseColor("#E5E9F0"));
+        labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        header.addView(labelTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView valueTv = new TextView(ctx);
+        valueTv.setTextColor(Color.parseColor("#64B5F6"));
+        valueTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        valueTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        header.addView(valueTv);
+        box.addView(header);
+
+        // Hang duoi: Nut (-) | SeekBar | Nut (+)
+        LinearLayout ctrl = new LinearLayout(ctx);
+        ctrl.setOrientation(LinearLayout.HORIZONTAL);
+        ctrl.setGravity(Gravity.CENTER_VERTICAL);
+        ctrl.setPadding(0, dp(ctx, 3), 0, 0);
+
+        TextView minusBtn = makeStepButton(ctx, "-");
+        SeekBar sb = new SeekBar(ctx);
+        sb.setMax(max - min);
+        TextView plusBtn = makeStepButton(ctx, "+");
+
+        final SliderRow row = new SliderRow(min, max, sb, valueTv, initial);
+
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int val = min + progress;
+                row.current = val;
+                valueTv.setText(val + " px");
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+        minusBtn.setOnClickListener(v -> row.setValue(row.current - 1));
+        plusBtn.setOnClickListener(v -> row.setValue(row.current + 1));
+
+        int stepSize = dp(ctx, 30);
+        ctrl.addView(minusBtn, new LinearLayout.LayoutParams(stepSize, stepSize));
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sbLp.setMargins(dp(ctx, 4), 0, dp(ctx, 4), 0);
+        ctrl.addView(sb, sbLp);
+        ctrl.addView(plusBtn, new LinearLayout.LayoutParams(stepSize, stepSize));
+
+        box.addView(ctrl);
+        parent.addView(box);
+        return row;
+    }
+
+    private TextView makeStepButton(Context ctx, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#2E3440"));
+        bg.setCornerRadius(dp(ctx, 8));
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private TextView makeDialogButton(Context ctx, String text, String bgHex, String textHex) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor(textHex));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(bgHex));
+        bg.setCornerRadius(dp(ctx, 10));
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private int dp(Context ctx, int val) {
+        return Math.round(val * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    private int readSysInt(ContentResolver cr, String key, int def) {
+        try {
+            return Settings.System.getInt(cr, key, def);
+        } catch (Throwable ignored) {
+            return def;
+        }
+    }
+
+    private int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    // ==================== TIEN ICH XU LY VIEW & CONTEXT ====================
 
     private void compactBubbleTopPadding(View decor) {
         if (decor == null || cfgTopBarHeight < 0) return;
